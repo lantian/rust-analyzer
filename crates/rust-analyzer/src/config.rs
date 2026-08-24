@@ -1148,6 +1148,15 @@ pub struct Config {
     validation_errors: ConfigErrors,
 
     detached_files: Vec<AbsPathBuf>,
+
+    /// cide: where the disk index lives, from `initializationOptions`' `cide.diskIndex.dir`.
+    ///
+    /// Read out-of-band like `detached_files` above rather than through `config_data!`,
+    /// deliberately: the macro table feeds the generated VS Code package.json and the user
+    /// manual, and a fork-only key does not belong in either — nor in the golden-file churn
+    /// every rebase would then re-fight. `None` (the stock client case) disables the disk
+    /// index entirely.
+    cide_disk_index_dir: Option<AbsPathBuf>,
 }
 
 impl fmt::Debug for Config {
@@ -1166,6 +1175,7 @@ impl fmt::Debug for Config {
             .field("source_root_parent_map", &self.source_root_parent_map)
             .field("validation_errors", &self.validation_errors)
             .field("detached_files", &self.detached_files)
+            .field("cide_disk_index_dir", &self.cide_disk_index_dir)
             .finish()
     }
 }
@@ -1244,6 +1254,22 @@ impl Config {
                 .into_iter()
                 .map(AbsPathBuf::assert)
                 .collect();
+
+                // cide: the disk-index directory, taken out of the JSON before the macro
+                // table parses it — `get_field_json` maps the underscores to the pointer
+                // `/cide/diskIndex/dir`, which is the shape cide's `initializationOptions`
+                // send. A relative path resolves against the workspace root, matching
+                // `proc_macro_srv`'s rule; cide always sends absolute.
+                config.cide_disk_index_dir = get_field_json::<Utf8PathBuf>(
+                    &mut json,
+                    &mut Vec::new(),
+                    "cide_diskIndex_dir",
+                    None,
+                )
+                .map(|path| {
+                    AbsPathBuf::try_from(path)
+                        .unwrap_or_else(|path| config.root_path.join(path))
+                });
 
                 patch_old_style::patch_json_for_outdated_configs(&mut json);
 
@@ -1793,6 +1819,7 @@ impl Config {
             detached_files: Default::default(),
             validation_errors: Default::default(),
             ratoml_file: Default::default(),
+            cide_disk_index_dir: None,
         }
     }
 
@@ -1972,6 +1999,11 @@ impl Config {
         // FIXME @alibektas : This is the only config that is confusing. If it's a proper configuration
         // why is it not among the others? If it's client only which I doubt it is current state should be alright
         &self.detached_files
+    }
+
+    /// cide: the disk-index directory, or `None` for "no disk index" — the stock-client case.
+    pub fn cide_disk_index_dir(&self) -> Option<&AbsPathBuf> {
+        self.cide_disk_index_dir.as_ref()
     }
 
     pub fn diagnostics(&self, source_root: Option<SourceRootId>) -> DiagnosticsConfig {

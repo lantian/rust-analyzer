@@ -30,6 +30,8 @@ pub const MINIMUM_SUPPORTED_TOOLCHAIN_VERSION: semver::Version = semver::Version
 
 pub mod cli;
 
+// cide: the disk index's LSP lifecycle.
+mod cide_persist;
 mod command;
 mod diagnostics;
 mod discover;

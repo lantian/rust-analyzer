@@ -228,6 +228,21 @@ impl Vfs {
             })
     }
 
+    /// cide: every slot, in id order, deleted and excluded ones included.
+    ///
+    /// The disk index snapshots the id→path table so a restore can replay it into a fresh
+    /// `Vfs` and reproduce the ids ([`FileId`] is nothing but interner insertion order).
+    /// [`Vfs::iter`] cannot serve that: it skips non-`Exists` slots, and a skipped slot on
+    /// save silently shifts every later id on restore. The bool is "exists" — the replay
+    /// seeds an `Exists` slot with contents and a `Deleted`/`Excluded` slot as a bare
+    /// interning, which keeps the numbering while letting the disk scan repopulate.
+    pub fn iter_all(&self) -> impl Iterator<Item = (FileId, &VfsPath, bool)> + '_ {
+        (0..self.data.len()).map(|it| FileId(it as u32)).map(move |file_id| {
+            let path = self.interner.lookup(file_id);
+            (file_id, path, matches!(self.get(file_id), FileState::Exists(_)))
+        })
+    }
+
     /// Update the `path` with the given `contents`. `None` means the file was deleted.
     ///
     /// Returns `true` if the file was modified, and saves the [change](ChangedFile).

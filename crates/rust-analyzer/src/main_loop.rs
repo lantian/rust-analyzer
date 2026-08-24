@@ -588,6 +588,28 @@ impl GlobalState {
                 self.last_gc_revision = self.analysis_host.raw_database().nonce_and_revision().1;
                 gc_elapsed = Some(gc_start.elapsed());
             }
+
+            // cide: the idle save, on the GC block's own discipline — quiescent, pools
+            // empty (no live `Analysis` snapshots, which is what makes the serializer's
+            // exclusivity real rather than asserted), revision moved, and rarely
+            // (`SAVE_EVERY`). After GC, deliberately: what lands on disk is the collected
+            // database, and the revision is re-read because the collection itself bumped
+            // it. This blocks the loop for the length of a serialize — the same trade the
+            // GC comment above states, held a few seconds longer.
+            if self.task_pool.handle.is_empty()
+                && self.fmt_pool.handle.is_empty()
+                && self.vfs_done
+                && self.disk_index.is_some()
+            {
+                let revision = self.analysis_host.raw_database().nonce_and_revision().1;
+                if self.disk_index.as_ref().is_some_and(|di| di.idle_save_due(revision)) {
+                    let vfs = self.vfs.clone();
+                    let config = self.config.clone();
+                    if let Some(disk_index) = self.disk_index.as_mut() {
+                        disk_index.save(&mut self.analysis_host, &vfs.read().0, &config);
+                    }
+                }
+            }
         }
 
         self.cleanup_discover_handles();
@@ -986,6 +1008,13 @@ impl GlobalState {
             vfs::loader::Message::Changed { files } | vfs::loader::Message::Loaded { files } => {
                 let _p = tracing::info_span!("GlobalState::handle_vfs_msg{changed/load}").entered();
                 self.debounce_workspace_fetch();
+                // cide: during the restore window every batch flows into the pre-seeded vfs
+                // — its hash compare records only real changes — and every covered path is
+                // noted so the Finished hook below can turn the never-mentioned ones into
+                // deletions. Without the extra guard arm, a pre-seeded local file would be
+                // "already known" and the scan's bytes discarded: an edit made while the
+                // server was down would survive only until somebody looked at it.
+                let mut restore = self.disk_index.as_mut().and_then(|di| di.restore.as_mut());
                 let vfs = &mut self.vfs.write().0;
                 for (path, contents) in files {
                     if matches!(path.name_and_extension(), Some(("minicore", Some("rs")))) {
@@ -997,6 +1026,9 @@ impl GlobalState {
                     }
 
                     let path = VfsPath::from(path);
+                    if let Some(restore) = restore.as_deref_mut() {
+                        restore.seen.insert(path.clone());
+                    }
                     // If the file is in mem docs, it's managed by the client via
                     // notifications so only set it if it's not in there. Library files are
                     // exempt from that authority as they are considered immutable, for
@@ -1004,7 +1036,10 @@ impl GlobalState {
                     let is_library = self.source_root_config.path_is_library(&path);
                     let client_is_authoritative = !is_library && self.mem_docs.contains(&path);
                     if !client_is_authoritative
-                        && (is_changed || is_library || vfs.file_id(&path).is_none())
+                        && (is_changed
+                            || is_library
+                            || restore.is_some()
+                            || vfs.file_id(&path).is_none())
                     {
                         vfs.set_file_contents(path, contents);
                     }
@@ -1029,6 +1064,26 @@ impl GlobalState {
 
                 self.vfs_progress_config_version = config_version;
                 self.vfs_done = state == Progress::End;
+
+                // cide: the scan is complete, so a path the snapshot seeded as existing
+                // that no batch mentioned is a file deleted while the server was down —
+                // the watcher was not there to say so, and nothing else ever will. `take`
+                // closes the restore window; later scans (workspace reloads) find `None`
+                // and change nothing.
+                if state == Progress::End
+                    && config_version == self.vfs_config_version
+                    && let Some(in_flight) =
+                        self.disk_index.as_mut().and_then(|di| di.restore.take())
+                {
+                    let vfs = &mut self.vfs.write().0;
+                    let mut deleted = 0usize;
+                    for path in in_flight.seeded.difference(&in_flight.seen) {
+                        if vfs.set_file_contents(path.clone(), None) {
+                            deleted += 1;
+                        }
+                    }
+                    tracing::info!(deleted, "disk index: restore window closed");
+                }
 
                 let mut message = format!("{n_done}/{n_total}");
                 if let Some(dir) = dir {
@@ -1327,6 +1382,21 @@ impl GlobalState {
                 std::iter::repeat_with(|| None).take(s.proc_macro_clients.len()).collect();
             s.flycheck.iter().for_each(|handle| handle.cancel());
             s.discover_handles.clear();
+            // cide: the last save, taken so a repeated shutdown cannot save twice. Skipped
+            // while the restore window is still open — the deletions are unreconciled then,
+            // and the snapshot already on disk describes that state better than a fresher
+            // one that bakes the ambiguity in. Skipped equally when nothing moved since the
+            // idle save; the guard on `on_sync_mut` after `shutdown_requested` means no
+            // request can slip in between this and exit.
+            if let Some(mut disk_index) = s.disk_index.take()
+                && disk_index.restore.is_none()
+                && disk_index.last_save_revision
+                    != s.analysis_host.raw_database().nonce_and_revision().1
+            {
+                let vfs = s.vfs.clone();
+                let config = s.config.clone();
+                disk_index.save(&mut s.analysis_host, &vfs.read().0, &config);
+            }
             Ok(())
         });
 

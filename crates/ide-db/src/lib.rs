@@ -233,6 +233,23 @@ impl RootDatabase {
         Ok(out)
     }
 
+    /// cide: every restored file's id and text, for re-seeding a fresh `Vfs`.
+    ///
+    /// Straight off the `FileText` ingredient via `leak_fields` — outside any query, no
+    /// reads reported — because the restore path needs the *contents* keyed by id, and the
+    /// `Files` map only answers by id one at a time under a panic-on-miss contract.
+    pub fn restored_file_texts(&self) -> Vec<(vfs::FileId, Arc<str>)> {
+        let zalsa = salsa::plumbing::ZalsaDatabase::zalsa(self);
+        let ingredient = FileText::ingredient(self);
+        ingredient
+            .entries(zalsa)
+            .map(|entry| {
+                let (text, file_id) = ingredient.leak_fields(zalsa, entry.as_struct());
+                (*file_id, text.clone())
+            })
+            .collect()
+    }
+
     /// cide: a database restored from a snapshot [`Self::serialize_to_vec`] wrote.
     ///
     /// The deserialize target must be **pristine** — salsa restores values in allocation

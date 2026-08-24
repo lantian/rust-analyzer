@@ -202,6 +202,9 @@ pub(crate) struct GlobalState {
 
     pub(crate) minicore: MiniCoreRustAnalyzerInternalOnly,
     pub(crate) last_gc_revision: Revision,
+    /// cide: `Some` when the disk index is configured; carries the restore window and the
+    /// save cadence. See `cide_persist`.
+    pub(crate) disk_index: Option<crate::cide_persist::DiskIndex>,
 }
 
 // FIXME: This should move to the VFS once the rewrite is done.
@@ -255,7 +258,11 @@ impl GlobalState {
             DeferredTaskQueue { sender, receiver }
         };
 
-        let mut analysis_host = AnalysisHost::new(config.lru_parse_query_capacity());
+        // cide: the disk index owns host construction when it is configured — a valid
+        // snapshot comes back as a restored database plus a pre-seeded VFS whose FileIds
+        // line up with it; anything else is a cold host and an empty VFS, exactly as before.
+        let (disk_index, mut analysis_host, prefilled_vfs) =
+            crate::cide_persist::DiskIndex::start(&config);
         if let Some(capacities) = config.lru_query_capacities_config() {
             analysis_host.update_lru_capacities(capacities);
         }
@@ -310,7 +317,7 @@ impl GlobalState {
 
             fetch_ws_receiver: None,
 
-            vfs: Arc::new(RwLock::new((vfs::Vfs::default(), Default::default()))),
+            vfs: Arc::new(RwLock::new((prefilled_vfs, Default::default()))),
             vfs_config_version: 0,
             vfs_progress_config_version: 0,
             vfs_span: None,
@@ -331,6 +338,7 @@ impl GlobalState {
 
             minicore: MiniCoreRustAnalyzerInternalOnly::default(),
             last_gc_revision,
+            disk_index,
         };
         // Apply any required database inputs from the config.
         this.update_configuration(config);
