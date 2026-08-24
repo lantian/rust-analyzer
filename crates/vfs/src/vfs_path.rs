@@ -307,6 +307,47 @@ impl fmt::Debug for VfsPath {
     }
 }
 
+// cide: on the wire a `VfsPath` is a `(virtual, text)` pair. The tag cannot be inferred
+// from the text — a virtual path is `/`-rooted exactly like a real Unix path — and folding
+// the two would turn every test-fixture path in a snapshot into a claim about the real
+// filesystem. Deserialization re-runs each variant's own validation (absoluteness via
+// `AbsPathBuf`, the leading-`/` assert via `new_virtual_path`'s contract restated here as
+// an error), so a corrupt snapshot is refused rather than smuggled past the constructors.
+impl serde::Serialize for VfsPath {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeTuple;
+        let mut tuple = serializer.serialize_tuple(2)?;
+        match &self.0 {
+            VfsPathRepr::PathBuf(it) => {
+                tuple.serialize_element(&false)?;
+                tuple.serialize_element(it.as_str())?;
+            }
+            VfsPathRepr::VirtualPath(VirtualPath(it)) => {
+                tuple.serialize_element(&true)?;
+                tuple.serialize_element(it)?;
+            }
+        }
+        tuple.end()
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for VfsPath {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (is_virtual, path) = <(bool, String)>::deserialize(deserializer)?;
+        if is_virtual {
+            if !path.starts_with('/') {
+                return Err(serde::de::Error::custom(format_args!(
+                    "virtual path `{path}` does not start with `/`"
+                )));
+            }
+            return Ok(VfsPath(VfsPathRepr::VirtualPath(VirtualPath(path))));
+        }
+        let path = AbsPathBuf::try_from(paths::Utf8PathBuf::from(path))
+            .map_err(|path| serde::de::Error::custom(format_args!("`{path}` is not absolute")))?;
+        Ok(VfsPath::from(path))
+    }
+}
+
 impl fmt::Debug for VfsPathRepr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self {

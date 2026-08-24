@@ -12,6 +12,8 @@ use span::TextSize;
 mod change;
 mod editioned_file_id;
 mod input;
+// cide: the custom codecs behind this crate's `persist(...)` attributes.
+pub mod persist;
 pub mod target;
 
 use std::{
@@ -29,6 +31,7 @@ pub use crate::{
         CrateDisplayName, CrateGraphBuilder, CrateName, CrateOrigin, CratesIdMap, CratesMap,
         DependencyBuilder, Env, ExtraCrateData, LangCrateOrigin, ProcMacroLoadingError,
         ProcMacroPaths, ReleaseChannel, SourceRoot, SourceRootId, UniqueCrateData,
+        rebuild_crates_map_after_restore,
     },
 };
 use dashmap::{DashMap, mapref::entry::Entry};
@@ -139,8 +142,9 @@ impl Files {
                 occupied.get_mut().set_source_root(db).with_durability(durability).to(source_root);
             }
             Entry::Vacant(vacant) => {
-                let source_root =
-                    SourceRootInput::builder(source_root).durability(durability).new(db);
+                let source_root = SourceRootInput::builder(source_root, source_root_id)
+                    .durability(durability)
+                    .new(db);
                 vacant.insert(source_root);
             }
         };
@@ -188,17 +192,47 @@ impl Files {
                     .to(source_root_id);
             }
             Entry::Vacant(vacant) => {
-                let file_source_root =
-                    FileSourceRootInput::builder(source_root_id).durability(durability).new(db);
+                let file_source_root = FileSourceRootInput::builder(source_root_id, id)
+                    .durability(durability)
+                    .new(db);
                 vacant.insert(file_source_root);
             }
         };
+    }
+
+    /// cide: rebuild the three key→input maps from a deserialized database's own ingredient
+    /// tables.
+    ///
+    /// Salsa's `deserialize` restores the ingredients and knows nothing about these
+    /// `DashMap`s, and every accessor above panics on a missing entry — so a restored
+    /// database is unusable until this has run. `leak_fields` rather than the generated
+    /// accessors, deliberately: this runs outside any query and must not report reads.
+    pub fn repopulate_after_restore(&self, db: &dyn salsa::Database) {
+        let zalsa = db.zalsa();
+        let ingredient = FileText::ingredient(db);
+        for entry in ingredient.entries(zalsa) {
+            let input = entry.as_struct();
+            let (_, file_id) = ingredient.leak_fields(zalsa, input);
+            self.files.insert(*file_id, input);
+        }
+        let ingredient = SourceRootInput::ingredient(db);
+        for entry in ingredient.entries(zalsa) {
+            let input = entry.as_struct();
+            let (_, source_root_id) = ingredient.leak_fields(zalsa, input);
+            self.source_roots.insert(*source_root_id, input);
+        }
+        let ingredient = FileSourceRootInput::ingredient(db);
+        for entry in ingredient.entries(zalsa) {
+            let input = entry.as_struct();
+            let (_, file_id) = ingredient.leak_fields(zalsa, input);
+            self.file_source_roots.insert(*file_id, input);
+        }
     }
 }
 
 /// The set of roots for crates.io libraries.
 /// Files in libraries are assumed to never change.
-#[salsa::input(singleton, debug)]
+#[salsa::input(singleton, debug, persist)]
 pub struct LibraryRoots {
     #[returns(ref)]
     pub roots: FxHashSet<SourceRootId>,
@@ -206,29 +240,50 @@ pub struct LibraryRoots {
 
 /// The set of "local" (that is, from the current workspace) roots.
 /// Files in local roots are assumed to change frequently.
-#[salsa::input(singleton, debug)]
+#[salsa::input(singleton, debug, persist)]
 pub struct LocalRoots {
     #[returns(ref)]
     pub roots: FxHashSet<SourceRootId>,
 }
 
-#[salsa::input(debug)]
+#[salsa::input(
+    debug,
+    persist(
+        serialize = crate::persist::serialize_file_text,
+        deserialize = crate::persist::deserialize_file_text,
+    )
+)]
 pub struct FileText {
     #[returns(ref)]
     pub text: Arc<str>,
     pub file_id: vfs::FileId,
 }
 
-#[salsa::input(debug)]
+// cide: `file_id`/`source_root_id` on the two inputs below are the keys `Files` maps them
+// under, carried on the input itself the way `FileText` always carried its `file_id`.
+// Without them a deserialized database cannot rebuild `Files` — the ingredient tables can
+// be walked, but a walk yields values with no way back to their keys, and every
+// `Files::file_source_root` lookup then panics.
+#[salsa::input(debug, persist)]
 pub struct FileSourceRootInput {
     #[returns(copy)]
     pub source_root_id: SourceRootId,
+    #[returns(copy)]
+    pub file_id: vfs::FileId,
 }
 
-#[salsa::input(debug)]
+#[salsa::input(
+    debug,
+    persist(
+        serialize = crate::persist::serialize_source_root_input,
+        deserialize = crate::persist::deserialize_source_root_input,
+    )
+)]
 pub struct SourceRootInput {
     #[returns(clone)]
     pub source_root: Arc<SourceRoot>,
+    #[returns(copy)]
+    pub source_root_id: SourceRootId,
 }
 
 #[salsa::db]
@@ -305,7 +360,7 @@ impl Nonce {
 }
 
 /// Crate related data shared by the whole workspace.
-#[derive(Debug, PartialEq, Eq, Hash, Clone)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct CrateWorkspaceData {
     pub target: Result<target::TargetData, target::TargetLoadError>,
     /// Toolchain version used to compile the crate.
@@ -329,7 +384,14 @@ pub fn toolchain_channel(db: &dyn salsa::Database, krate: Crate) -> Option<Relea
     krate.workspace_data(db).toolchain.as_ref().and_then(|v| ReleaseChannel::from_str(&v.pre))
 }
 
-#[salsa::input(singleton, debug)]
+#[salsa::input(
+    singleton,
+    debug,
+    persist(
+        serialize = crate::persist::serialize_all_crates,
+        deserialize = crate::persist::deserialize_all_crates,
+    )
+)]
 struct AllCrates {
     #[returns(clone)]
     crates: std::sync::Arc<[Crate]>,
@@ -356,7 +418,7 @@ pub fn all_crates(db: &dyn salsa::Database) -> std::sync::Arc<[Crate]> {
 
 // FIXME: VFS rewrite should allow us to get rid of this wrapper
 #[doc(hidden)]
-#[salsa::interned]
+#[salsa::interned(persist)]
 pub struct InternedSourceRootId {
     #[returns(copy)]
     pub id: SourceRootId,

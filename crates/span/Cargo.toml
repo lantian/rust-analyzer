@@ -11,6 +11,8 @@ authors.workspace = true
 
 
 [dependencies]
+# cide: `EditionedFileId` (de)serializes as its packed u32 for the disk index.
+serde.workspace = true
 la-arena.workspace = true
 salsa = { workspace = true, optional = true }
 rustc-hash.workspace = true

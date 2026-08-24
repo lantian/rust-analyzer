@@ -84,6 +84,27 @@ impl FileId {
 /// safe because `FileId` is a newtype of `u32`
 impl nohash_hasher::IsEnabled for FileId {}
 
+// cide: a `FileId` on the wire is its raw index. Whether that index still means the same
+// file is the *snapshot's* problem — the disk-index restore path replays the saved path
+// list into a fresh `Vfs` in saved order precisely so these stay aligned — but the `MAX`
+// invariant is this type's own, so an out-of-range value is refused here as a deserialize
+// error rather than the `from_raw` assert several layers later.
+impl serde::Serialize for FileId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FileId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = u32::deserialize(deserializer)?;
+        if raw > Self::MAX {
+            return Err(serde::de::Error::custom(format_args!("FileId {raw} is out of range")));
+        }
+        Ok(FileId(raw))
+    }
+}
+
 /// Storage for all file changes and the file id to path mapping.
 ///
 /// For more information see the [crate-level](crate) documentation.

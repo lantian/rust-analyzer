@@ -78,7 +78,21 @@ impl fmt::Display for ProcMacroLoadingError {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+// cide: serde derives here and below are for the disk index. Types whose fields carry
+// their own invariants (Symbol, FileId, AbsPathBuf, Edition) validate in their own impls;
+// what is derived here is only composition.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub struct SourceRootId(pub u32);
 
 /// Files are grouped into source roots. A source root is a directory on the
@@ -124,6 +138,38 @@ impl SourceRoot {
     }
 }
 
+// cide: on the wire a `SourceRoot` is `(is_library, [(file_id, path)])`, rebuilt through
+// `FileSet::insert` so both of the set's internal maps are re-derived rather than trusted.
+// The pairs are sorted by file id because `FileSet` iterates in hash order — two saves of
+// one state must be one byte sequence, or a "did anything change" comparison on the
+// snapshot is noise.
+impl serde::Serialize for SourceRoot {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let mut files: Vec<(FileId, &VfsPath)> = self
+            .file_set
+            .iter()
+            .filter_map(|file_id| Some((file_id, self.file_set.path_for_file(&file_id)?)))
+            .collect();
+        files.sort_unstable_by_key(|&(file_id, _)| file_id);
+        (self.is_library, files).serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for SourceRoot {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (is_library, files) = <(bool, Vec<(FileId, VfsPath)>)>::deserialize(deserializer)?;
+        let mut file_set = FileSet::default();
+        for (file_id, path) in files {
+            file_set.insert(file_id, path);
+        }
+        Ok(if is_library {
+            SourceRoot::new_library(file_set)
+        } else {
+            SourceRoot::new_local(file_set)
+        })
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct CrateGraphBuilder {
     arena: Arena<CrateBuilder>,
@@ -156,7 +202,7 @@ impl fmt::Debug for CrateGraphBuilder {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct CrateName(Symbol);
 
 impl CrateName {
@@ -191,7 +237,7 @@ impl ops::Deref for CrateName {
 }
 
 /// Origin of the crates.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum CrateOrigin {
     /// Crates that are from the rustc workspace.
     Rustc { name: Symbol },
@@ -217,7 +263,9 @@ impl CrateOrigin {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum LangCrateOrigin {
     Alloc,
     Core,
@@ -255,7 +303,7 @@ impl fmt::Display for LangCrateOrigin {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct CrateDisplayName {
     // The name we use to display various paths (with `_`).
     crate_name: CrateName,
@@ -344,7 +392,7 @@ pub struct UniqueCrateData {
     disambiguator: Option<Box<(BuiltCrateData, HashableCfgOptions)>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct CrateData<Id> {
     pub root_file_id: FileId,
     pub edition: Edition,
@@ -362,6 +410,7 @@ pub struct CrateData<Id> {
     /// This is the workspace root of the cargo workspace for workspace members, the crate manifest
     /// dir otherwise.
     // FIXME: This ought to be a `VfsPath` or something opaque.
+    #[serde(with = "crate::persist::arc")]
     pub proc_macro_cwd: Arc<AbsPathBuf>,
 }
 
@@ -369,7 +418,7 @@ pub type CrateDataBuilder = CrateData<CrateBuilderId>;
 pub type BuiltCrateData = CrateData<Crate>;
 
 /// Crate data unrelated to analysis.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct ExtraCrateData {
     pub version: Option<String>,
     /// A name used in the package's project declaration: for Cargo projects,
@@ -383,7 +432,8 @@ pub struct ExtraCrateData {
     pub potential_cfg_options: Option<CfgOptions>,
 }
 
-#[derive(Default, Clone, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq, serde_derive::Serialize, serde_derive::Deserialize)]
+#[serde(transparent)]
 pub struct Env {
     entries: FxHashMap<String, String>,
 }
@@ -407,7 +457,7 @@ impl fmt::Debug for Env {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct Dependency<Id> {
     pub crate_id: Id,
     pub name: CrateName,
@@ -447,7 +497,12 @@ impl BuiltDependency {
 
 pub type CratesIdMap = FxHashMap<CrateBuilderId, Crate>;
 
-#[salsa::input]
+#[salsa::input(
+    persist(
+        serialize = crate::persist::serialize_crate,
+        deserialize = crate::persist::deserialize_crate,
+    )
+)]
 #[derive(Debug, PartialOrd, Ord)]
 pub struct Crate {
     #[returns(ref)]
@@ -524,6 +579,32 @@ impl Crate {
 /// The mapping from [`UniqueCrateData`] to their [`Crate`] input.
 #[derive(Debug, Default)]
 pub struct CratesMap(DashMap<UniqueCrateData, Crate, BuildHasherDefault<FxHasher>>);
+
+/// cide: best-effort rebuild of the dedup map after a snapshot restore.
+///
+/// [`CrateGraphBuilder::set_in_db`] dedups new workspace loads against this map; empty, the
+/// next reload after a restore would mint fresh `Crate` inputs for every crate — new ids,
+/// so every restored memo keyed on the old ids goes cold, which defeats the warm start the
+/// snapshot exists for. The walk mirrors `set_in_db`'s: `all_crates` is stored in that
+/// function's own insertion order, so the disambiguator assignment (first crate per root
+/// file goes bare) reproduces. "Best-effort" because that order is an implementation detail
+/// — a mismatch costs a missed dedup and one redundant crate input, never unsoundness.
+pub fn rebuild_crates_map_after_restore(db: &dyn SourceDatabase) {
+    let crates_map = db.crates_map();
+    let mut visited_root_files = FxHashSet::default();
+    for krate in all_crates(db).iter().copied() {
+        let data = krate.data(db);
+        let disambiguator = if visited_root_files.insert(data.root_file_id) {
+            None
+        } else {
+            Some(Box::new((data.clone(), krate.cfg_options(db).to_hashable())))
+        };
+        crates_map
+            .0
+            .entry(UniqueCrateData { root_file_id: data.root_file_id, disambiguator })
+            .or_insert(krate);
+    }
+}
 
 impl CrateGraphBuilder {
     pub fn add_crate_root(

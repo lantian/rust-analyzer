@@ -13,6 +13,9 @@ rust-version.workspace = true
 doctest = false
 
 [dependencies]
+# cide: snapshot save/restore for the disk index.
+serde.workspace = true
+serde_json.workspace = true
 cov-mark = "2.0.0"
 crossbeam-channel.workspace = true
 tracing = { workspace = true, features = ["attributes"] }

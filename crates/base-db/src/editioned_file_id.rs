@@ -10,7 +10,10 @@ use vfs::FileId;
 
 use crate::SourceDatabase;
 
-#[salsa::interned(debug, constructor = from_span_file_id, unsafe(no_lifetime), revisions = usize::MAX)]
+// cide: `persist` because every persisted query on files takes one of these as its key.
+// `revisions = usize::MAX` (immortal) matters doubly now: salsa drops persisted-memo edges
+// to immortal interned structs as covered by the base inputs, which is the cheap path.
+#[salsa::interned(debug, constructor = from_span_file_id, unsafe(no_lifetime), revisions = usize::MAX, persist)]
 #[derive(PartialOrd, Ord)]
 pub struct EditionedFileId {
     #[returns(copy)]

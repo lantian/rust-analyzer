@@ -22,6 +22,8 @@ rustc-hash.workspace = true
 triomphe.workspace = true
 rayon.workspace = true
 arrayvec.workspace = true
+# cide: `Symbol` (de)serializes as its string for the disk index.
+serde.workspace = true
 
 [lints]
 workspace = true

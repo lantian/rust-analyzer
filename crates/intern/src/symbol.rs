@@ -269,6 +269,35 @@ impl fmt::Display for Symbol {
     }
 }
 
+// cide: a `Symbol` on the wire is its string. The tagged pointer is process-local — a
+// prefilled symbol's static and an interned one's `Arc` are both addresses — so the only
+// serializable identity is the text, and deserializing *must* go through `intern` so the
+// global map stays the sole allocator. This is what makes every `Symbol`-carrying type in
+// the disk index serializable without that type knowing how symbols work.
+impl serde::Serialize for Symbol {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Symbol {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl serde::de::Visitor<'_> for Visitor {
+            type Value = Symbol;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("a string")
+            }
+            // `visit_str` alone suffices: `intern` copies, so borrowed and owned input are
+            // the same operation and serde forwards the owned variants here by default.
+            fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Symbol, E> {
+                Ok(Symbol::intern(v))
+            }
+        }
+        deserializer.deserialize_str(Visitor)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

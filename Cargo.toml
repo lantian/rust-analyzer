@@ -129,9 +129,12 @@ salsa = { version = "0.28.2", default-features = false, features = [
     "salsa_unstable",
     "macros",
     "inventory",
-    "triomphe"
+    "triomphe",
+    # cide: the disk index rides salsa's own persistence support; the per-ingredient
+    # `persist` attributes are a compile error without this feature.
+    "persistence",
 ] }
-semver = "1.0.26"
+semver = { version = "1.0.26", features = ["serde"] } # cide: CrateWorkspaceData.toolchain in the disk index
 serde = { version = "1.0.219" }
 serde_derive = { version = "1.0.219" }
 serde_json = "1.0.140"

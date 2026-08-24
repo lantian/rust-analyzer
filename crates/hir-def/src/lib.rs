@@ -103,7 +103,8 @@ type FxIndexMap<K, V> = indexmap::IndexMap<K, V, rustc_hash::FxBuildHasher>;
 ///
 /// Note: this struct shouldn't be exposed to ide crates -- consider using
 /// [`set_expand_proc_attr_macros`] instead, if possible.
-#[salsa::input(singleton, debug)]
+// cide: `persist` — a bool, and one of the nine inputs every persisted query can reach.
+#[salsa::input(singleton, debug, persist)]
 pub(crate) struct ExpandProcAttrMacros {
     #[returns(copy)]
     pub(crate) enabled: bool,

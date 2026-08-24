@@ -13,6 +13,8 @@ rust-version.workspace = true
 doctest = false
 
 [dependencies]
+# cide: the `ProcMacros` placeholder codec for the disk index.
+serde.workspace = true
 cov-mark = "2.0.0"
 tracing.workspace = true
 either.workspace = true

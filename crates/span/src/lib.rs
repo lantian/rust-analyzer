@@ -209,6 +209,29 @@ impl EditionedFileId {
     }
 }
 
+// cide: on the wire an `EditionedFileId` is its packed `u32`. The two packing invariants
+// (`from_raw`'s asserts) are re-checked as deserialize *errors*, because a corrupt snapshot
+// must be refused, not fed into the `transmute` in `edition()` above.
+impl serde::Serialize for EditionedFileId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for EditionedFileId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = u32::deserialize(deserializer)?;
+        if raw & Self::RESERVED_MASK != 0
+            || (raw & Self::EDITION_MASK) >> Self::FILE_ID_BITS > Edition::LATEST as u32
+        {
+            return Err(serde::de::Error::custom(format_args!(
+                "invalid packed EditionedFileId: {raw:#x}"
+            )));
+        }
+        Ok(Self(raw))
+    }
+}
+
 #[cfg(not(feature = "salsa"))]
 mod salsa {
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]

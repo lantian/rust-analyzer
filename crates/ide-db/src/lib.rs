@@ -216,6 +216,71 @@ impl RootDatabase {
         hir::db::set_expand_proc_attr_macros(self, true);
     }
 
+    /// cide: serialize the whole database into `out` as JSON.
+    ///
+    /// `&mut self` because salsa's `as_serialize` demands exclusive access — a save blocks
+    /// everything for its duration, which is why the callers run it at shutdown or on the
+    /// idle tick, never inside a request. JSON rather than a compact format because salsa
+    /// 0.28's own serialization needs a self-describing format with borrowed map keys
+    /// (`serialize_seq(None)` + `&str` keys); revisit when upstream lifts that.
+    pub fn serialize_to_vec(&mut self) -> Result<Vec<u8>, serde_json::Error> {
+        let mut out = Vec::new();
+        let mut serializer = serde_json::Serializer::new(&mut out);
+        serde::Serialize::serialize(
+            &<dyn salsa::Database>::as_serialize(self),
+            &mut serializer,
+        )?;
+        Ok(out)
+    }
+
+    /// cide: a database restored from a snapshot [`Self::serialize_to_vec`] wrote.
+    ///
+    /// The deserialize target must be **pristine** — salsa restores values in allocation
+    /// order and asserts the ids line up — so this builds the bare struct rather than going
+    /// through [`Self::new`], whose singleton seeding would occupy id 0 in five ingredients.
+    /// Everything `new` establishes is then re-established from the snapshot itself, plus
+    /// the three repairs a snapshot cannot carry: the `Files` key maps, the `CratesMap`
+    /// dedup map, and the `ProcMacros` placeholder (see its codec for why that re-set is a
+    /// soundness requirement, not tidiness).
+    ///
+    /// The input must be the complete snapshot **in memory** — salsa deserializes memo keys
+    /// as borrowed strings, so a streaming reader cannot work; read or mmap the file whole.
+    pub fn from_persisted(
+        bytes: &[u8],
+        lru_capacity: Option<u16>,
+    ) -> Result<RootDatabase, serde_json::Error> {
+        let mut db = RootDatabase {
+            storage: ManuallyDrop::new(salsa::Storage::default()),
+            files: Default::default(),
+            crates_map: Default::default(),
+            nonce: Nonce::new(),
+        };
+        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        <dyn salsa::Database>::deserialize(&mut db, &mut deserializer)?;
+
+        db.files.repopulate_after_restore(&db);
+        base_db::rebuild_crates_map_after_restore(&db);
+        hir::ProcMacros::reset_after_restore(&mut db);
+        // A snapshot from any real save carries every singleton; a defensive seed for one it
+        // somehow does not, so a missing singleton is an empty answer rather than a panic in
+        // whichever query asks first.
+        if base_db::all_crates(&db).is_empty() {
+            set_all_crates_with_durability(&mut db, std::iter::empty(), Durability::HIGH);
+        }
+        if base_db::LibraryRoots::try_get(&db).is_none() {
+            _ = base_db::LibraryRoots::builder(Default::default())
+                .durability(Durability::MEDIUM)
+                .new(&db);
+        }
+        if base_db::LocalRoots::try_get(&db).is_none() {
+            _ = base_db::LocalRoots::builder(Default::default())
+                .durability(Durability::MEDIUM)
+                .new(&db);
+        }
+        db.update_base_query_lru_capacities(lru_capacity);
+        Ok(db)
+    }
+
     pub fn update_base_query_lru_capacities(&mut self, _lru_capacity: Option<u16>) {
         // let lru_capacity = lru_capacity.unwrap_or(base_db::DEFAULT_PARSE_LRU_CAP);
         // base_db::FileTextQuery.in_db_mut(self).set_lru_capacity(DEFAULT_FILE_TEXT_LRU_CAP);

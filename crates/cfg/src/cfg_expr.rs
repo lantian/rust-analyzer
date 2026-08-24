@@ -7,7 +7,8 @@ use std::fmt;
 use intern::Symbol;
 
 /// A simple configuration value passed in from the outside.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+// cide: serde for the disk index; `Symbol` carries its own string codec.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum CfgAtom {
     /// eg. `#[cfg(test)]`
     Flag(Symbol),

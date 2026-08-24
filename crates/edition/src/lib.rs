@@ -55,6 +55,26 @@ impl Edition {
     }
 }
 
+// cide: on the wire an `Edition` is its discriminant. Manual rather than derived so that an
+// out-of-range value in a snapshot is a deserialize error instead of `from_u32`'s panic.
+impl serde::Serialize for Edition {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(*self as u8)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Edition {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        match u8::deserialize(deserializer)? {
+            0 => Ok(Edition::Edition2015),
+            1 => Ok(Edition::Edition2018),
+            2 => Ok(Edition::Edition2021),
+            3 => Ok(Edition::Edition2024),
+            other => Err(serde::de::Error::custom(format_args!("invalid edition: {other}"))),
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ParseEditionError {
     invalid_input: String,

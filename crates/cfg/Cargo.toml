@@ -13,6 +13,9 @@ rust-version.workspace = true
 doctest = false
 
 [dependencies]
+# cide: `CfgOptions`/`CfgAtom` (de)serialize for the disk index.
+serde.workspace = true
+serde_derive.workspace = true
 rustc-hash.workspace = true
 tracing.workspace = true
 

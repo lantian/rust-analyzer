@@ -73,6 +73,25 @@ impl TryFrom<Utf8PathBuf> for AbsPathBuf {
     }
 }
 
+// cide: on the wire an `AbsPathBuf` is its string, and the absoluteness invariant is
+// re-checked on the way back in — a relative path in a snapshot is a corrupt snapshot and
+// must be a deserialize *error*, never a value this type's whole point is to exclude.
+impl serde::Serialize for AbsPathBuf {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for AbsPathBuf {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // A `String`, not `Utf8PathBuf::deserialize` — camino's serde sits behind a feature
+        // this crate does not need for one string field.
+        let path = Utf8PathBuf::from(String::deserialize(deserializer)?);
+        AbsPathBuf::try_from(path)
+            .map_err(|path| serde::de::Error::custom(format_args!("`{path}` is not absolute")))
+    }
+}
+
 impl TryFrom<&str> for AbsPathBuf {
     type Error = Utf8PathBuf;
     fn try_from(path: &str) -> Result<AbsPathBuf, Utf8PathBuf> {

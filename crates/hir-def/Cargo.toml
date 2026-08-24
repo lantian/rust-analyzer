@@ -13,6 +13,8 @@ rust-version.workspace = true
 doctest = false
 
 [dependencies]
+# cide: salsa's `persist` attribute expands to code naming `serde` in this crate.
+serde.workspace = true
 arrayvec.workspace = true
 bitflags.workspace = true
 cov-mark = "2.0.0"

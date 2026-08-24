@@ -4,7 +4,9 @@ use std::fmt;
 
 use triomphe::Arc;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+// cide: serde on everything here for the disk index; `TargetLoadError` is manual below
+// because triomphe's `Arc<str>` has no serde of its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum Arch {
     // Only what we need is present here.
     Wasm32,
@@ -12,7 +14,7 @@ pub enum Arch {
     Other,
 }
 
-#[derive(Debug, PartialEq, Eq, Hash, Clone)]
+#[derive(Debug, PartialEq, Eq, Hash, Clone, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct TargetData {
     pub data_layout: Box<str>,
     pub arch: Arch,
@@ -20,6 +22,18 @@ pub struct TargetData {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TargetLoadError(Arc<str>);
+
+impl serde::Serialize for TargetLoadError {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.0)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TargetLoadError {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self::from(String::deserialize(deserializer)?))
+    }
+}
 
 impl fmt::Debug for TargetLoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

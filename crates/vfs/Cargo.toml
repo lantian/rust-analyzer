@@ -22,6 +22,8 @@ crossbeam-channel.workspace = true
 
 paths.workspace = true
 stdx.workspace = true
+# cide: `FileId` and `VfsPath` (de)serialize for the disk index.
+serde.workspace = true
 
 [lints]
 workspace = true

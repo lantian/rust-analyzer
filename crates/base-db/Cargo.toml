@@ -19,6 +19,9 @@ salsa.workspace = true
 rustc-hash.workspace = true
 triomphe.workspace = true
 semver.workspace = true
+# cide: serde for the disk index (the `persist` codecs and derives).
+serde.workspace = true
+serde_derive.workspace = true
 tracing.workspace = true
 indexmap.workspace = true
 

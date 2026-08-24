@@ -114,15 +114,57 @@ impl FromIterator<(CrateBuilderId, ProcMacroLoadResult)> for ProcMacrosBuilder {
 pub struct CrateProcMacros(StoredProcMacroLoadResult);
 
 /// The proc macros. Do not use [`Self::get`]! Use [`Self::get_for_crate`] instead.
-#[salsa::input(singleton, debug)]
+// cide: `persist` with a **placeholder** codec, and the placeholder is the whole design. A
+// `ProcMacro` holds a live expander — a channel into the proc-macro server process — and no
+// byte sequence can restore one. So the snapshot records `()` and a restore produces the
+// empty map, which is a *lie about the field under its original revision*: any restored
+// memo that read the real map would validate against emptiness. The restore path is
+// REQUIRED to repair that by re-setting this input immediately after deserializing (see
+// `ide-db`'s restore), which bumps the revision and sends every proc-macro-dependent memo
+// back through the oven. Persisted-but-placeholder beats not-persisted because salsa
+// *panics at serialize time* on any persisted query that transitively reads a
+// non-persistable input — this way the panic is impossible and the cost is confined to
+// proc-macro-dependent memos recomputing.
+#[salsa::input(
+    singleton,
+    debug,
+    persist(
+        serialize = proc_macros_placeholder_serialize,
+        deserialize = proc_macros_placeholder_deserialize,
+    )
+)]
 pub struct ProcMacros {
     #[returns(ref)]
     pub by_crate: FxHashMap<Crate, Arc<CrateProcMacros>>,
 }
 
+fn proc_macros_placeholder_serialize<S: serde::Serializer>(
+    _fields: &(FxHashMap<Crate, Arc<CrateProcMacros>>,),
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serde::Serialize::serialize(&(), serializer)
+}
+
+fn proc_macros_placeholder_deserialize<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<(FxHashMap<Crate, Arc<CrateProcMacros>>,), D::Error> {
+    <() as serde::Deserialize>::deserialize(deserializer)?;
+    Ok((FxHashMap::default(),))
+}
+
 impl ProcMacros {
     pub fn init_default(db: &dyn SourceDatabase, durability: Durability) {
         _ = Self::builder(Default::default()).durability(durability).new(db);
+    }
+
+    /// cide: the post-restore repair for the placeholder codec above — re-state the field
+    /// under a **new** revision so nothing can validate against the placeholder's lie.
+    pub fn reset_after_restore(db: &mut dyn SourceDatabase) {
+        if let Some(this) = Self::try_get(db) {
+            this.set_by_crate(db).with_durability(Durability::MEDIUM).to(Default::default());
+        } else {
+            Self::init_default(db, Durability::MEDIUM);
+        }
     }
 }
 

@@ -391,6 +391,48 @@ impl flags::AnalysisStats {
         hir::clear_tls_solver_cache();
         unsafe { hir::collect_ty_garbage() };
 
+        // cide: the disk-index roundtrip — serialize everything `persist`ed, restore it into
+        // a pristine database, and force name resolution through the restored inputs. The
+        // warm walk is the honest half: a load that "succeeds" but cannot answer
+        // `Crate::modules` restored garbage, and only re-asking real queries proves the
+        // `Files`/`CratesMap`/`ProcMacros` repairs actually ran.
+        if let Some(persist_path) = &self.persist {
+            let mut save_sw = self.stop_watch();
+            let bytes = host.raw_database_mut().serialize_to_vec()?;
+            std::fs::write(persist_path, &bytes)?;
+            let save_time = save_sw.elapsed();
+            eprintln!(
+                "{:<20} {save_time}, {} bytes",
+                "Persist (save):",
+                UsizeWithUnderscore(bytes.len()),
+            );
+            report_metric("persist save time", save_time.time.as_millis() as u64, "ms");
+            report_metric("persist bytes", bytes.len() as u64, "B");
+
+            let mut load_sw = self.stop_watch();
+            let restored = RootDatabase::from_persisted(&bytes, None)?;
+            let restored_host = AnalysisHost::with_database(restored);
+            let load_time = load_sw.elapsed();
+            eprintln!("{:<20} {load_time}", "Persist (load):");
+            report_metric("persist load time", load_time.time.as_millis() as u64, "ms");
+
+            let mut warm_sw = self.stop_watch();
+            let rdb = restored_host.raw_database();
+            let mut modules = 0usize;
+            let rkrates = Crate::all(rdb);
+            for krate in &rkrates {
+                modules += krate.modules(rdb).len();
+            }
+            let warm_time = warm_sw.elapsed();
+            eprintln!(
+                "{:<20} {warm_time} ({} crates, {} modules)",
+                "Persist (warm walk):",
+                rkrates.len(),
+                UsizeWithUnderscore(modules),
+            );
+            report_metric("persist warm walk time", warm_time.time.as_millis() as u64, "ms");
+        }
+
         let total_span = analysis_sw.elapsed();
         eprintln!("{:<20} {total_span}", "Total:");
         report_metric("total time", total_span.time.as_millis() as u64, "ms");

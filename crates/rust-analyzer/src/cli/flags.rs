@@ -101,6 +101,10 @@ xflags::xflags! {
             /// Validate term search by running `cargo check` on every response.
             /// Note that this also temporarily modifies the files on disk, use with caution!
             optional --validate-term-search
+            /// cide: after analysis, serialize the database to this file, restore it into a
+            /// fresh database, and re-run the crate def maps on the restored one — the disk
+            /// index's measurement harness.
+            optional --persist path: PathBuf
         }
 
         /// Run unit tests of the project using mir interpreter
@@ -272,6 +276,7 @@ pub struct AnalysisStats {
     pub run_all_ide_things: bool,
     pub run_term_search: bool,
     pub validate_term_search: bool,
+    pub persist: Option<PathBuf>,
 }
 
 #[derive(Debug)]

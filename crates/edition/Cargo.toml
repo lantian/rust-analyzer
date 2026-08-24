@@ -9,6 +9,8 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+# cide: `Edition` (de)serializes as its discriminant for the disk index.
+serde.workspace = true
 
 [lints]
 workspace = true

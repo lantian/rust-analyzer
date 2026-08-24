@@ -29,7 +29,9 @@ pub use dnf::DnfExpr;
 /// of key and value in `key_values`.
 ///
 /// See: <https://doc.rust-lang.org/reference/conditional-compilation.html#set-configuration-options>
-#[derive(Clone, PartialEq, Eq)]
+// cide: serde for the disk index. The derive reaches the private field, which is the point —
+// no constructor bypass, and the set round-trips exactly.
+#[derive(Clone, PartialEq, Eq, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct CfgOptions {
     enabled: FxHashSet<CfgAtom>,
 }
