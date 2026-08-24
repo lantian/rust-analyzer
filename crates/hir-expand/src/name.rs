@@ -16,12 +16,29 @@ use syntax::{ast, format_smolstr};
 /// This is because we want to show (in completions etc.) names as raw depending on the needs
 /// of the current crate, for example if it is edition 2021 complete `gen` even if the defining
 /// crate is in edition 2024 and wrote `r#gen`, and the opposite holds as well.
-#[derive(Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Name {
     symbol: Symbol,
     // If you are making this carry actual hygiene, beware that the special handling for variables and labels
     // in bodies can go.
     ctx: (),
+}
+
+// cide: on the wire a `Name` is its string — not a derived struct — because names key
+// half the maps in `ItemScope`/`DefMap`, and JSON map keys must be strings. `ctx` is `()`
+// today; if it ever carries real hygiene this codec stops compiling on the field add,
+// which is the reminder it should be.
+impl serde::Serialize for Name {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&self.symbol, serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for Name {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let symbol = serde::Deserialize::deserialize(deserializer)?;
+        Ok(Name { symbol, ctx: () })
+    }
 }
 
 impl fmt::Debug for Name {

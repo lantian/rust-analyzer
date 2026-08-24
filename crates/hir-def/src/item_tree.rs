@@ -342,7 +342,7 @@ pub(crate) trait ItemTreeNode: Clone {
 pub(crate) type ItemTreeAstId<T: ItemTreeNode> = FileAstId<T::Source>;
 
 /// Identifies a particular [`ItemTree`].
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash)]
+#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct TreeId {
     file: HirFileId,
     block: Option<BlockId>,

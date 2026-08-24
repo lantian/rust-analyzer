@@ -21,6 +21,8 @@ pub extern crate ra_ap_rustc_abi as rustc_abi;
 pub mod attrs;
 pub mod builtin_type;
 pub mod item_scope;
+// cide: serde codecs for the disk index.
+pub mod persist;
 pub mod per_ns;
 
 pub mod signatures;
@@ -149,6 +151,21 @@ impl<N: AstIdNode> Hash for ItemLoc<N> {
     }
 }
 
+// cide: hand-written for the same reason every impl above is — a derive would demand
+// `N: Serialize`, and `N` is a syntax node type that never will be.
+impl<N: AstIdNode> serde::Serialize for ItemLoc<N> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&(self.container, self.id), serializer)
+    }
+}
+
+impl<'de, N: AstIdNode> serde::Deserialize<'de> for ItemLoc<N> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (container, id) = serde::Deserialize::deserialize(deserializer)?;
+        Ok(ItemLoc { container, id })
+    }
+}
+
 impl<N: AstIdNode> HasModule for ItemLoc<N> {
     #[inline]
     fn module(&self, _db: &dyn SourceDatabase) -> ModuleId {
@@ -183,6 +200,19 @@ impl<N: AstIdNode> Hash for AssocItemLoc<N> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.container.hash(state);
         self.id.hash(state);
+    }
+}
+
+impl<N: AstIdNode> serde::Serialize for AssocItemLoc<N> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&(self.container, self.id), serializer)
+    }
+}
+
+impl<'de, N: AstIdNode> serde::Deserialize<'de> for AssocItemLoc<N> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (container, id) = serde::Deserialize::deserialize(deserializer)?;
+        Ok(AssocItemLoc { container, id })
     }
 }
 
@@ -347,7 +377,7 @@ impl ImplId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct BuiltinDeriveImplLoc {
     pub adt: AdtId,
     pub trait_: BuiltinDeriveImplTrait,
@@ -355,7 +385,7 @@ pub struct BuiltinDeriveImplLoc {
     pub derive_index: u32,
 }
 
-#[salsa::interned(debug, unsafe(no_lifetime), revisions = usize::MAX)]
+#[salsa::interned(debug, unsafe(no_lifetime), revisions = usize::MAX, persist)]
 #[derive(PartialOrd, Ord)]
 pub struct BuiltinDeriveImplId {
     #[returns(ref)]
@@ -377,7 +407,7 @@ impl ExternBlockId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct EnumVariantLoc {
     pub id: AstId<ast::Variant>,
     pub parent: EnumId,
@@ -415,7 +445,7 @@ impl EnumVariantId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct Macro2Loc {
     pub container: ModuleId,
     pub id: AstId<ast::MacroDef>,
@@ -426,7 +456,7 @@ pub struct Macro2Loc {
 impl_intern!(Macro2Id, Macro2Loc);
 impl_loc!(Macro2Loc, id: MacroDef, container: ModuleId);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct MacroRulesLoc {
     pub container: ModuleId,
     pub id: AstId<ast::MacroRules>,
@@ -445,7 +475,21 @@ bitflags::bitflags! {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+// cide: bits on the wire; unknown future bits truncate to "off", which recomputes.
+impl serde::Serialize for MacroRulesLocFlags {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(self.bits())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MacroRulesLocFlags {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Self::from_bits_truncate(serde::Deserialize::deserialize(deserializer)?))
+    }
+}
+
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum MacroExpander {
     Declarative { styles: MacroCallStyles },
     BuiltIn(BuiltinFnLikeExpander),
@@ -455,7 +499,7 @@ pub enum MacroExpander {
     UnimplementedBuiltIn,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct ProcMacroLoc {
     pub container: ModuleId,
     pub id: AstId<ast::Fn>,
@@ -493,7 +537,9 @@ mod tracked_struct_token {
     }
 }
 
-#[salsa::tracked(constructor = new_)]
+// cide: `persist` — a def map's values are full of these; the fork's salsa carries the
+// deleted-slot/free-list round-trip that makes tracked-struct restore sound.
+#[salsa::tracked(constructor = new_, persist)]
 #[derive(PartialOrd, Ord)]
 pub struct BlockIdLt<'db> {
     #[returns(copy)]
@@ -537,7 +583,7 @@ impl BlockId {
     }
 }
 
-#[salsa::tracked(debug)]
+#[salsa::tracked(debug, persist)]
 #[derive(PartialOrd, Ord)]
 pub struct ModuleIdLt<'db> {
     /// The crate this module belongs to.
@@ -724,7 +770,7 @@ pub struct HrtbLifetimeParamId {
     pub local_id: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, salsa::Supertype)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, salsa::Supertype, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum ItemContainerId {
     ExternBlockId(ExternBlockId),
     ModuleId(ModuleId),
@@ -734,7 +780,7 @@ pub enum ItemContainerId {
 impl_from!(ModuleId for ItemContainerId);
 
 /// A Data Type
-#[derive(Debug, PartialOrd, Ord, Clone, Copy, PartialEq, Eq, Hash, salsa::Supertype)]
+#[derive(Debug, PartialOrd, Ord, Clone, Copy, PartialEq, Eq, Hash, salsa::Supertype, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum AdtId {
     StructId(StructId),
     UnionId(UnionId),
@@ -743,7 +789,7 @@ pub enum AdtId {
 impl_from!(StructId, UnionId, EnumId for AdtId);
 
 /// A macro
-#[derive(Debug, PartialOrd, Ord, Clone, Copy, PartialEq, Eq, Hash, salsa::Supertype)]
+#[derive(Debug, PartialOrd, Ord, Clone, Copy, PartialEq, Eq, Hash, salsa::Supertype, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum MacroId {
     Macro2Id(Macro2Id),
     MacroRulesId(MacroRulesId),
@@ -824,7 +870,7 @@ pub enum GenericParamId {
 impl_from!(TypeParamId, LifetimeParamId, ConstParamId for GenericParamId);
 
 /// The defs which can be visible in the module.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum ModuleDefId {
     ModuleId(ModuleId),
     FunctionId(FunctionId),

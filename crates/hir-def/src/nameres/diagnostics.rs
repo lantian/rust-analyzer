@@ -9,11 +9,15 @@ use syntax::ast;
 
 use crate::{AstId, nameres::ModuleId};
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum DefDiagnosticKind {
     UnresolvedModule { ast: AstId<ast::Module>, candidates: Box<[String]> },
     UnresolvedExternCrate { ast: AstId<ast::ExternCrate> },
-    UnresolvedImport { id: AstId<ast::Use>, index: Idx<ast::UseTree> },
+    UnresolvedImport {
+        id: AstId<ast::Use>,
+        #[serde(with = "crate::persist::idx")]
+        index: Idx<ast::UseTree>,
+    },
     UnconfiguredCode { ast_id: ErasedAstId, cfg: CfgExpr, opts: CfgOptions },
     UnresolvedMacroCall { ast: MacroCallKind, path: ModPath },
     UnimplementedBuiltinMacro { ast: AstId<ast::Macro> },
@@ -41,7 +45,7 @@ impl DefDiagnostics {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct DefDiagnostic {
     pub in_module: ModuleId,
     pub kind: DefDiagnosticKind,

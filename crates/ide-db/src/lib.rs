@@ -275,6 +275,16 @@ impl RootDatabase {
         let mut deserializer = serde_json::Deserializer::from_slice(bytes);
         <dyn salsa::Database>::deserialize(&mut db, &mut deserializer)?;
 
+        // Register the database views the restored memos validate through. Normally a
+        // trait's downcaster registers on the first *typed* query call; a restored memo's
+        // edge validation reaches ingredients through the dyn path first, and the fork's
+        // salsa then looks the caster up in this registry instead of panicking.
+        {
+            let db_view: &dyn SourceDatabase = &db;
+            let _ = <dyn SourceDatabase as SourceDatabase>::zalsa_register_downcaster(db_view);
+            let hir_view: &dyn HirDatabase = &db;
+            let _ = <dyn HirDatabase as HirDatabase>::zalsa_register_downcaster(hir_view);
+        }
         db.files.repopulate_after_restore(&db);
         base_db::rebuild_crates_map_after_restore(&db);
         hir::ProcMacros::reset_after_restore(&mut db);

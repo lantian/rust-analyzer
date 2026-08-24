@@ -30,7 +30,7 @@ pub struct PerNsGlobImports {
     macros: FxHashSet<(ModuleId, Name)>,
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum ImportOrExternCrate {
     Glob(GlobId),
     Import(ImportId),
@@ -71,7 +71,7 @@ impl ImportOrExternCrate {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum ImportOrGlob {
     Glob(GlobId),
     Import(ImportId),
@@ -86,7 +86,7 @@ impl ImportOrGlob {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum ImportOrDef {
     Import(ImportId),
     Glob(GlobId),
@@ -97,15 +97,17 @@ pub enum ImportOrDef {
 impl_from!(ImportOrExternCrate { Import, Glob, ExternCrate } for ImportOrDef);
 impl_from!(ImportOrGlob { Import, Glob } for ImportOrDef);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct ImportId {
     pub use_: UseId,
+    #[serde(with = "crate::persist::idx")]
     pub idx: Idx<ast::UseTree>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct GlobId {
     pub use_: UseId,
+    #[serde(with = "crate::persist::idx")]
     pub idx: Idx<ast::UseTree>,
 }
 
@@ -121,7 +123,7 @@ impl PerNsGlobImports {
     }
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default, PartialEq, Eq, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct ItemScope {
     /// Defs visible in this scope. This includes `declarations`, but also
     /// imports. The imports belong to this module and can be resolved by using them on
@@ -143,8 +145,11 @@ pub struct ItemScope {
     unnamed_trait_imports: ThinVec<(TraitId, Item<()>)>,
 
     // the resolutions of the imports of this scope
+    #[serde(with = "crate::persist::map_as_pairs")]
     use_imports_types: FxHashMap<ImportOrExternCrate, ImportOrDef>,
+    #[serde(with = "crate::persist::map_as_pairs")]
     use_imports_values: FxHashMap<ImportOrGlob, ImportOrDef>,
+    #[serde(with = "crate::persist::map_as_pairs")]
     use_imports_macros: FxHashMap<ImportOrExternCrate, ImportOrDef>,
 
     use_decls: ThinVec<UseId>,
@@ -163,15 +168,18 @@ pub struct ItemScope {
     // be all resolved to the last one defined if shadowing happens.
     legacy_macros: FxHashMap<Name, SmallVec<[MacroId; 1]>>,
     /// The attribute macro invocations in this scope.
+    #[serde(with = "crate::persist::map_as_pairs")]
     attr_macros: FxHashMap<AstId<ast::Item>, MacroCallId>,
     /// The macro invocations in this scope.
+    #[serde(with = "crate::persist::map_as_pairs")]
     macro_invocations: FxHashMap<AstId<ast::MacroCall>, MacroCallId>,
     /// The derive macro invocations in this scope, keyed by the owner item over the actual derive attributes
     /// paired with the derive macro invocations for the specific attribute.
+    #[serde(with = "crate::persist::map_as_pairs")]
     derive_macros: FxHashMap<AstId<ast::Adt>, SmallVec<[DeriveMacroInvocation; 1]>>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, serde_derive::Serialize, serde_derive::Deserialize)]
 struct DeriveMacroInvocation {
     attr_id: AttrId,
     /// The `#[derive]` call

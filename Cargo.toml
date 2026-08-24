@@ -44,7 +44,9 @@ debug = 2
 
 # ungrammar = { path = "lib/ungrammar" }
 
-# salsa = { path = "../salsa" }
+# cide: the sibling salsa fork — one patch (tracked-struct persistence surviving deletion
+# and reuse) the disk index's def-map layer cannot exist without. See its git log.
+salsa = { path = "../salsa" }
 
 [workspace.dependencies]
 # local crates

@@ -48,7 +48,10 @@ pub type FxIndexMap<K, V> =
 #[macro_export]
 macro_rules! impl_intern_key {
     ($id:ident, $loc:ident) => {
-        #[salsa::interned(unsafe(no_lifetime), revisions = usize::MAX)]
+        // cide: `persist` on every location-interned id at once — the def-map layer's values
+        // are full of them. Each `$loc` must therefore be serde-serializable; the compiler
+        // names any that is not at the macro's expansion site.
+        #[salsa::interned(unsafe(no_lifetime), revisions = usize::MAX, persist)]
         #[derive(PartialOrd, Ord)]
         pub struct $id {
             #[returns(ref)]
