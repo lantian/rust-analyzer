@@ -2057,7 +2057,7 @@ fn cast_kind<'db>(
     })
 }
 
-#[salsa::tracked(returns(as_ref), cycle_result = mir_body_for_closure_cycle_result)]
+#[salsa::tracked(returns(as_ref), cycle_result = mir_body_for_closure_cycle_result, lru = 512)]
 pub fn mir_body_for_closure_query<'db>(
     db: &'db dyn HirDatabase,
     closure: InternedClosureId<'db>,
@@ -2215,7 +2215,7 @@ pub fn mir_body_for_closure_query<'db>(
     Ok(ctx.result)
 }
 
-#[salsa::tracked(returns(as_ref), cycle_result = mir_body_cycle_result)]
+#[salsa::tracked(returns(as_ref), cycle_result = mir_body_cycle_result, lru = 512)]
 pub fn mir_body_query<'db>(
     db: &'db dyn HirDatabase,
     def: InferBodyId<'db>,
