@@ -426,7 +426,12 @@ pub struct InternedSourceRootId {
 
 /// Crates whose root file is in `id`.
 pub fn source_root_crates(db: &dyn SourceDatabase, id: SourceRootId) -> &[Crate] {
-    #[salsa::tracked(returns(deref))]
+    // cide: `persist` — the first *tracked* query in the disk index, and deliberately the
+    // smallest: its key is a persisted interned struct, its value is persisted `Crate`
+    // handles, and its edges flatten to persisted inputs, so it proves the memo
+    // save/restore machinery with no new codec. The heavy layers (ItemTree, DefMap) wait
+    // on persisting the macro-expansion interned world, which their values embed.
+    #[salsa::tracked(returns(deref), persist)]
     pub fn source_root_crates<'db>(
         db: &'db dyn SourceDatabase,
         id: InternedSourceRootId<'db>,

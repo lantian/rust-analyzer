@@ -397,6 +397,20 @@ impl flags::AnalysisStats {
         // `Crate::modules` restored garbage, and only re-asking real queries proves the
         // `Files`/`CratesMap`/`ProcMacros` repairs actually ran.
         if let Some(persist_path) = &self.persist {
+            // Run the one persisted tracked query for every source root before saving, so
+            // the snapshot carries memos and not only inputs — nothing else in this command
+            // happens to call it. The answers double as the roundtrip oracle below.
+            let cold_root_crates: Vec<Vec<ide_db::base_db::Crate>> = {
+                let db = host.raw_database();
+                Crate::all(db)
+                    .into_iter()
+                    .map(|krate| {
+                        let root = krate.root_file(db);
+                        ide_db::base_db::relevant_crates(db, root).to_vec()
+                    })
+                    .collect()
+            };
+
             let mut save_sw = self.stop_watch();
             let bytes = host.raw_database_mut().serialize_to_vec()?;
             std::fs::write(persist_path, &bytes)?;
@@ -418,6 +432,20 @@ impl flags::AnalysisStats {
 
             let mut warm_sw = self.stop_watch();
             let rdb = restored_host.raw_database();
+            // The restored memos must answer with the same crates the live database computed
+            // — asked first, so a restore that scrambled ids fails here as a wrong answer
+            // rather than surviving as a warm-looking lie.
+            let warm_root_crates: Vec<Vec<ide_db::base_db::Crate>> = Crate::all(rdb)
+                .into_iter()
+                .map(|krate| {
+                    let root = krate.root_file(rdb);
+                    ide_db::base_db::relevant_crates(rdb, root).to_vec()
+                })
+                .collect();
+            assert_eq!(
+                cold_root_crates, warm_root_crates,
+                "restored source_root_crates answers differ from the live database's"
+            );
             let mut modules = 0usize;
             let rkrates = Crate::all(rdb);
             for krate in &rkrates {
