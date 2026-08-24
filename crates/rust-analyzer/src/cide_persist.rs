@@ -4,7 +4,8 @@
 //! (`cide.diskIndex.dir`, read into [`crate::config::Config::cide_disk_index_dir`]):
 //!
 //! * `snapshot.meta.json` — the validity key and the VFS id→path table, small.
-//! * `snapshot.db.json`  — the salsa database, `RootDatabase::serialize_to_vec`'s output.
+//! * `snapshot.db`       — the salsa database, `RootDatabase::serialize_to_vec`'s output
+//!   (named MessagePack since format 3; the `.json` name died with the JSON).
 //!
 //! Split so validity is decided by reading kilobytes, not 200 MB. Both are written
 //! temp-and-rename, and any failure anywhere on the restore path — mismatched key,
@@ -47,10 +48,16 @@ use crate::config::Config;
 ///
 /// 2: Phase 3 — `block_item_tree_query` joined the persist set (it had been left behind by
 ///    an edit that missed its `pub(crate)`), and the four heavy queries gained `lru` caps.
-const FORMAT_VERSION: u32 = 2;
+/// 3: the snapshot body and the memo store's values moved from JSON to named MessagePack
+///    (`serialize_to_vec` and salsa's store codec moved together — they must agree), and
+///    the body file dropped its `.json` name.
+const FORMAT_VERSION: u32 = 3;
 
 const META_FILE: &str = "snapshot.meta.json";
-const DB_FILE: &str = "snapshot.db.json";
+const DB_FILE: &str = "snapshot.db";
+/// Format 2's body file, deleted alongside the current names so a format bump does not
+/// strand a 400 MB orphan in the cache directory for ever.
+const OLD_DB_FILE: &str = "snapshot.db.json";
 
 /// Idle saves at most this often. A save blocks the main loop for seconds (salsa's
 /// serializer needs exclusivity — a background clone is unsound, see `serialize_to_vec`'s
@@ -290,7 +297,7 @@ impl DiskIndex {
     }
 
     fn discard(&self) {
-        for name in [META_FILE, DB_FILE] {
+        for name in [META_FILE, DB_FILE, OLD_DB_FILE] {
             let _ = std::fs::remove_file(self.dir.join(name));
         }
     }

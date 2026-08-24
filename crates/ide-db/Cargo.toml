@@ -16,6 +16,7 @@ doctest = false
 # cide: snapshot save/restore for the disk index.
 serde.workspace = true
 serde_json.workspace = true
+rmp-serde.workspace = true
 cov-mark = "2.0.0"
 crossbeam-channel.workspace = true
 tracing = { workspace = true, features = ["attributes"] }
