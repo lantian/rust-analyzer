@@ -44,7 +44,10 @@ use crate::config::Config;
 /// the workspace shifts salsa's positional ingredient indices, and a stale file then maps
 /// data onto the wrong ingredient with no error anywhere. The build stamp below catches
 /// rebuilds; this constant is for the human moving the schema deliberately.
-const FORMAT_VERSION: u32 = 1;
+///
+/// 2: Phase 3 — `block_item_tree_query` joined the persist set (it had been left behind by
+///    an edit that missed its `pub(crate)`), and the four heavy queries gained `lru` caps.
+const FORMAT_VERSION: u32 = 2;
 
 const META_FILE: &str = "snapshot.meta.json";
 const DB_FILE: &str = "snapshot.db.json";
@@ -117,15 +120,19 @@ impl DiskIndex {
             Ok(Some((host, vfs, in_flight))) => {
                 index.restore = Some(in_flight);
                 index.last_save_revision = host.raw_database().nonce_and_revision().1;
+                index.install_memo_store(true);
                 (Some(index), host, vfs)
             }
             Ok(None) => {
-                // No snapshot yet — the ordinary first run.
+                // No snapshot yet — the ordinary first run. The store starts fresh with it:
+                // its entries would carry revisions from an epoch this database never lived.
+                index.install_memo_store(false);
                 (Some(index), AnalysisHost::new(config.lru_parse_query_capacity()), Vfs::default())
             }
             Err(reason) => {
                 tracing::warn!(%reason, dir = %index.dir, "disk index unusable; starting cold");
                 index.discard();
+                index.install_memo_store(false);
                 (Some(index), AnalysisHost::new(config.lru_parse_query_capacity()), Vfs::default())
             }
         }
@@ -296,4 +303,80 @@ fn workspace_key(config: &Config) -> String {
     let mut hasher = rustc_hash::FxHasher::default();
     format!("{:?}", config.linked_or_discovered_projects()).hash(&mut hasher);
     format!("{:x}", hasher.finish())
+}
+
+
+// --- the disk tier (phase 3) ---------------------------------------------------------------
+
+/// The memo store's sidecar stamp. The store's keys are positional ingredient indices, and
+/// its values carry revisions that only mean anything against the snapshot's restored
+/// revision counters — so the store is valid under exactly two conditions: same build, and
+/// the snapshot it grew up with actually restored. `install_memo_store` enforces both.
+const STORE_FILE: &str = "memos.redb";
+const STORE_STAMP_FILE: &str = "memos.stamp";
+
+struct RedbMemoStore {
+    db: redb::Database,
+}
+
+const MEMO_TABLE: redb::TableDefinition<'static, (u32, u64), &[u8]> =
+    redb::TableDefinition::new("memos");
+
+impl salsa::MemoStore for RedbMemoStore {
+    fn get(&self, ingredient: u32, key: u64) -> Option<Vec<u8>> {
+        let txn = self.db.begin_read().ok()?;
+        let table = txn.open_table(MEMO_TABLE).ok()?;
+        table.get((ingredient, key)).ok()?.map(|guard| guard.value().to_vec())
+    }
+
+    fn put(&self, ingredient: u32, key: u64, bytes: &[u8]) {
+        let Ok(mut txn) = self.db.begin_write() else { return };
+        // A cache, not a database: losing entries on a crash costs a recompute, while an
+        // fsync per evicted memo would make every LRU sweep a disk-bound stall.
+        txn.set_durability(redb::Durability::None);
+        {
+            let Ok(mut table) = txn.open_table(MEMO_TABLE) else { return };
+            let _ = table.insert((ingredient, key), bytes);
+        }
+        let _ = txn.commit();
+    }
+}
+
+impl DiskIndex {
+    /// Open the memo store, valid only against a restored (or brand-new) snapshot — see the
+    /// stamp constant above. Failures are logged and mean "no disk tier", never a broken
+    /// server; a mismatched or unopenable store is deleted and recreated fresh.
+    pub(crate) fn install_memo_store(&self, restored: bool) {
+        let store_path = self.dir.join(STORE_FILE);
+        let stamp_path = self.dir.join(STORE_STAMP_FILE);
+        let stamp = format!("{FORMAT_VERSION}|{}", build_stamp());
+        let coherent = restored
+            && std::fs::read_to_string(&stamp_path).is_ok_and(|existing| existing == stamp);
+        if !coherent {
+            // Without its snapshot (or from another build) the store's revisions are from an
+            // epoch this process cannot verify against — worse than empty.
+            let _ = std::fs::remove_file(&store_path);
+        }
+        if std::fs::create_dir_all(&self.dir).is_err() {
+            return;
+        }
+        match redb::Database::create(&store_path) {
+            Ok(db) => {
+                if std::fs::write(&stamp_path, &stamp).is_err() {
+                    return;
+                }
+                if salsa::set_global_memo_store(std::sync::Arc::new(RedbMemoStore { db }))
+                    .is_err()
+                {
+                    tracing::warn!("memo store already installed; keeping the existing one");
+                } else {
+                    tracing::info!(path = %store_path, coherent, "disk tier open");
+                }
+            }
+            Err(error) => {
+                tracing::warn!(%error, path = %store_path, "disk tier unavailable");
+                let _ = std::fs::remove_file(&store_path);
+            }
+        }
+    }
 }

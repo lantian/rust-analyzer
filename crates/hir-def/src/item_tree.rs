@@ -140,9 +140,12 @@ pub fn file_item_tree(db: &dyn SourceDatabase, file_id: HirFileId, krate: Crate)
 // cide: `persist` — the disk index's first heavy layer. The key `(HirFileId, Crate)` and
 // the `ItemTree` value contain no tracked structs and no location-interned ids, which is
 // what lets item trees persist while def maps (whose values are full of both) wait on the
-// tracked-struct restore story. `block_item_tree_query` below stays unpersisted for the
-// same reason: its key is a `BlockId`, which is a tracked struct.
-#[salsa::tracked(returns(ref), persist)]
+// tracked-struct restore story — and `block_item_tree_query` below joined once the salsa
+// fork made its tracked-struct `BlockId` key round-trip.
+// cide: `lru` — with the disk tier, the cap is a working-set bound, not a recompute
+// sentence: an evicted tree reloads from the store in microseconds. 512 of ~3000 trees on
+// a sysroot-sized graph keeps the hot set resident.
+#[salsa::tracked(returns(ref), persist, lru = 512)]
 fn file_item_tree_query(
     db: &dyn SourceDatabase,
     file_id: HirFileId,
@@ -193,7 +196,7 @@ fn file_item_tree_query(
     }
 }
 
-#[salsa::tracked(returns(ref))]
+#[salsa::tracked(returns(ref), persist, lru = 256)]
 pub(crate) fn block_item_tree_query(
     db: &dyn SourceDatabase,
     block: BlockId,

@@ -51,6 +51,9 @@ use crate::cli::{
     report_metric,
 };
 
+static GETS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static HITS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 impl flags::AnalysisStats {
     pub fn run(self, verbosity: Verbosity) -> anyhow::Result<()> {
         let mut rayon_pool = rayon::ThreadPoolBuilder::new()
@@ -123,6 +126,48 @@ impl flags::AnalysisStats {
             eprint!("; build {build_scripts_time}");
         }
         eprintln!(")");
+
+        // cide: the disk tier must be open *before* analysis — LRU evictions during the
+        // walks below write to it, and a store that opens at save time has already lost
+        // every evicted value to the void.
+        if let Some(persist_path) = &self.persist {
+            // The disk tier, beside the snapshot: LRU-evicted persistable memos go here and
+            // come back on fetch, which is what the RSS comparison below is measuring.
+            {
+                #[derive(Debug)]
+                struct StatsStore(redb::Database);
+                const T: redb::TableDefinition<'static, (u32, u64), &[u8]> =
+                    redb::TableDefinition::new("memos");
+                impl ide_db::base_db::salsa::MemoStore for StatsStore {
+                    fn get(&self, ingredient: u32, key: u64) -> Option<Vec<u8>> {
+                        GETS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let txn = self.0.begin_read().ok()?;
+                        let table = txn.open_table(T).ok()?;
+                        let hit = table.get((ingredient, key)).ok()?.map(|g| g.value().to_vec());
+                        if hit.is_some() {
+                            HITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        }
+                        hit
+                    }
+                    fn put(&self, ingredient: u32, key: u64, bytes: &[u8]) {
+                        let Ok(mut txn) = self.0.begin_write() else { return };
+                        txn.set_durability(redb::Durability::None);
+                        {
+                            let Ok(mut table) = txn.open_table(T) else { return };
+                            let _ = table.insert((ingredient, key), bytes);
+                        }
+                        let _ = txn.commit();
+                    }
+                }
+                let store_path = persist_path.with_extension("redb");
+                let _ = std::fs::remove_file(&store_path);
+                if let Ok(db) = redb::Database::create(&store_path) {
+                    let _ = ide_db::base_db::salsa::set_global_memo_store(std::sync::Arc::new(
+                        StatsStore(db),
+                    ));
+                }
+            }
+        }
 
         let mut host = AnalysisHost::with_database(db);
         let db = host.raw_database();
@@ -397,6 +442,7 @@ impl flags::AnalysisStats {
         // `Crate::modules` restored garbage, and only re-asking real queries proves the
         // `Files`/`CratesMap`/`ProcMacros` repairs actually ran.
         if let Some(persist_path) = &self.persist {
+
             // Run the one persisted tracked query for every source root before saving, so
             // the snapshot carries memos and not only inputs — nothing else in this command
             // happens to call it. The answers double as the roundtrip oracle below.
@@ -459,6 +505,11 @@ impl flags::AnalysisStats {
                 UsizeWithUnderscore(modules),
             );
             report_metric("persist warm walk time", warm_time.time.as_millis() as u64, "ms");
+            eprintln!(
+                "Persist (store):     {} gets, {} hits",
+                GETS.load(std::sync::atomic::Ordering::Relaxed),
+                HITS.load(std::sync::atomic::Ordering::Relaxed),
+            );
         }
 
         let total_span = analysis_sw.elapsed();

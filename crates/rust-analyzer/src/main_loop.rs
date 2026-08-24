@@ -578,6 +578,34 @@ impl GlobalState {
             }
 
             let current_revision = self.analysis_host.raw_database().nonce_and_revision().1;
+
+            // cide: the idle save, on the GC block's own discipline — quiescent, pools
+            // empty (no live `Analysis` snapshots, which is what makes the serializer's
+            // exclusivity real rather than asserted), revision moved, and rarely
+            // (`SAVE_EVERY`). **Before** GC and the LRU sweep it triggers, deliberately:
+            // a memo resident in the snapshot shallow-verifies on restore (its
+            // `verified_at` is the revision the snapshot froze), while one that was
+            // evicted first comes back from the disk tier with an older `verified_at`
+            // and must deep-verify — which re-executes its non-persisted edges, parse
+            // above all. Saving first means the snapshot carries the whole resident set
+            // and the tier only ever serves what memory pressure pushed out between
+            // saves. This blocks the loop for the length of a serialize — the same trade
+            // the GC comment below states, held a few seconds longer.
+            if self.task_pool.handle.is_empty()
+                && self.fmt_pool.handle.is_empty()
+                && self.vfs_done
+                && self
+                    .disk_index
+                    .as_ref()
+                    .is_some_and(|di| di.idle_save_due(current_revision))
+            {
+                let vfs = self.vfs.clone();
+                let config = self.config.clone();
+                if let Some(disk_index) = self.disk_index.as_mut() {
+                    disk_index.save(&mut self.analysis_host, &vfs.read().0, &config);
+                }
+            }
+
             // no work is currently being done, now we can block a bit and clean up our garbage
             if self.task_pool.handle.is_empty()
                 && self.fmt_pool.handle.is_empty()
@@ -587,28 +615,6 @@ impl GlobalState {
                 self.analysis_host.trigger_garbage_collection();
                 self.last_gc_revision = self.analysis_host.raw_database().nonce_and_revision().1;
                 gc_elapsed = Some(gc_start.elapsed());
-            }
-
-            // cide: the idle save, on the GC block's own discipline — quiescent, pools
-            // empty (no live `Analysis` snapshots, which is what makes the serializer's
-            // exclusivity real rather than asserted), revision moved, and rarely
-            // (`SAVE_EVERY`). After GC, deliberately: what lands on disk is the collected
-            // database, and the revision is re-read because the collection itself bumped
-            // it. This blocks the loop for the length of a serialize — the same trade the
-            // GC comment above states, held a few seconds longer.
-            if self.task_pool.handle.is_empty()
-                && self.fmt_pool.handle.is_empty()
-                && self.vfs_done
-                && self.disk_index.is_some()
-            {
-                let revision = self.analysis_host.raw_database().nonce_and_revision().1;
-                if self.disk_index.as_ref().is_some_and(|di| di.idle_save_due(revision)) {
-                    let vfs = self.vfs.clone();
-                    let config = self.config.clone();
-                    if let Some(disk_index) = self.disk_index.as_mut() {
-                        disk_index.save(&mut self.analysis_host, &vfs.read().0, &config);
-                    }
-                }
             }
         }
 

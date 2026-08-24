@@ -397,7 +397,10 @@ pub(crate) struct DefMapPair<'db> {
 
 // cide: `persist` — the heaviest single layer in the disk index. Its tracked structs
 // restore through the fork's salsa (deleted slots + free list round-trip).
-#[salsa::tracked(returns(ref), persist)]
+// cide: `lru` — def maps are the single largest persisted values; 128 of ~500 crates
+// resident bounds them, and the disk tier makes eviction a reload rather than the
+// several-second name resolution it used to mean.
+#[salsa::tracked(returns(ref), persist, lru = 128)]
 pub(crate) fn crate_local_def_map(db: &dyn SourceDatabase, crate_id: Crate) -> DefMapPair<'_> {
     let krate = crate_id.data(db);
     let _p = tracing::info_span!(
@@ -431,7 +434,7 @@ pub(crate) fn crate_local_def_map(db: &dyn SourceDatabase, crate_id: Crate) -> D
     DefMapPair::new(db, def_map, local_def_map)
 }
 
-#[salsa::tracked(returns(ref), persist)]
+#[salsa::tracked(returns(ref), persist, lru = 256)]
 pub fn block_def_map<'db>(db: &'db dyn SourceDatabase, block_id: BlockIdLt<'db>) -> DefMap {
     let block_id = unsafe { block_id.to_static() };
     let ast_id = block_id.ast_id(db);
