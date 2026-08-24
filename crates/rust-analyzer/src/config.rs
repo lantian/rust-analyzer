@@ -1157,6 +1157,12 @@ pub struct Config {
     /// every rebase would then re-fight. `None` (the stock client case) disables the disk
     /// index entirely.
     cide_disk_index_dir: Option<AbsPathBuf>,
+
+    /// cide: runtime overrides for the four persisted-query LRU caps, from
+    /// `initializationOptions`' `cide.diskIndex.lru.*`. Out-of-band for the same reasons as
+    /// the dir above. Absent keys leave the fork's compiled defaults standing; `0` disables
+    /// a cap (salsa's convention).
+    cide_lru: hir_def::LruCapacities,
 }
 
 impl fmt::Debug for Config {
@@ -1176,6 +1182,7 @@ impl fmt::Debug for Config {
             .field("validation_errors", &self.validation_errors)
             .field("detached_files", &self.detached_files)
             .field("cide_disk_index_dir", &self.cide_disk_index_dir)
+            .field("cide_lru", &self.cide_lru)
             .finish()
     }
 }
@@ -1267,9 +1274,39 @@ impl Config {
                     None,
                 )
                 .map(|path| {
-                    AbsPathBuf::try_from(path)
-                        .unwrap_or_else(|path| config.root_path.join(path))
+                    AbsPathBuf::try_from(path).unwrap_or_else(|path| config.root_path.join(path))
                 });
+
+                // cide: the four LRU-cap overrides, same out-of-band road — the underscore
+                // names map to `/cide/diskIndex/lru/<key>`. Each key stands alone so cide
+                // can send any subset; the producer side lives in cide's
+                // `cide_lsp::config::rust_analyzer_options`, the one place both repos meet.
+                config.cide_lru = hir_def::LruCapacities {
+                    file_item_tree: get_field_json::<usize>(
+                        &mut json,
+                        &mut Vec::new(),
+                        "cide_diskIndex_lru_fileItemTree",
+                        None,
+                    ),
+                    block_item_tree: get_field_json::<usize>(
+                        &mut json,
+                        &mut Vec::new(),
+                        "cide_diskIndex_lru_blockItemTree",
+                        None,
+                    ),
+                    crate_def_map: get_field_json::<usize>(
+                        &mut json,
+                        &mut Vec::new(),
+                        "cide_diskIndex_lru_crateDefMap",
+                        None,
+                    ),
+                    block_def_map: get_field_json::<usize>(
+                        &mut json,
+                        &mut Vec::new(),
+                        "cide_diskIndex_lru_blockDefMap",
+                        None,
+                    ),
+                };
 
                 patch_old_style::patch_json_for_outdated_configs(&mut json);
 
@@ -1820,6 +1857,7 @@ impl Config {
             validation_errors: Default::default(),
             ratoml_file: Default::default(),
             cide_disk_index_dir: None,
+            cide_lru: hir_def::LruCapacities::default(),
         }
     }
 
@@ -2004,6 +2042,10 @@ impl Config {
     /// cide: the disk-index directory, or `None` for "no disk index" — the stock-client case.
     pub fn cide_disk_index_dir(&self) -> Option<&AbsPathBuf> {
         self.cide_disk_index_dir.as_ref()
+    }
+
+    pub fn cide_lru(&self) -> hir_def::LruCapacities {
+        self.cide_lru
     }
 
     pub fn diagnostics(&self, source_root: Option<SourceRootId>) -> DiagnosticsConfig {
@@ -4374,6 +4416,57 @@ mod tests {
 
     fn remove_ws(text: &str) -> String {
         text.replace(char::is_whitespace, "")
+    }
+
+    // cide: the consumer half of the two-repo LRU-caps contract — these key names must
+    // match what cide's `cide_lsp::config::rust_analyzer_options` produces. A subset must
+    // work (each key stands alone) and an absent block must leave the compiled defaults
+    // (an all-`None` `LruCapacities`).
+    #[test]
+    fn cide_lru_caps_read_from_client_config() {
+        let mut config =
+            Config::new(AbsPathBuf::assert(project_root()), Default::default(), vec![], None);
+        let mut change = ConfigChange::default();
+        change.change_client_config(serde_json::json!({
+            "cide": { "diskIndex": { "lru": {
+                "fileItemTree": 1024,
+                "blockItemTree": 512,
+                "crateDefMap": 256,
+                "blockDefMap": 0,
+            }}}
+        }));
+        (config, _, _) = config.apply_change(change);
+        assert_eq!(
+            config.cide_lru(),
+            hir_def::LruCapacities {
+                file_item_tree: Some(1024),
+                block_item_tree: Some(512),
+                crate_def_map: Some(256),
+                block_def_map: Some(0),
+            }
+        );
+        assert!(config.cide_lru().any_set());
+    }
+
+    #[test]
+    fn cide_lru_caps_absent_and_subset() {
+        let mut config =
+            Config::new(AbsPathBuf::assert(project_root()), Default::default(), vec![], None);
+        let mut change = ConfigChange::default();
+        change.change_client_config(serde_json::json!({ "procMacro": {} }));
+        (config, _, _) = config.apply_change(change);
+        assert_eq!(config.cide_lru(), hir_def::LruCapacities::default());
+        assert!(!config.cide_lru().any_set());
+
+        let mut change = ConfigChange::default();
+        change.change_client_config(serde_json::json!({
+            "cide": { "diskIndex": { "lru": { "crateDefMap": 64 } } }
+        }));
+        (config, _, _) = config.apply_change(change);
+        assert_eq!(
+            config.cide_lru(),
+            hir_def::LruCapacities { crate_def_map: Some(64), ..Default::default() }
+        );
     }
 
     #[test]

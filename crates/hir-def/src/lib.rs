@@ -22,8 +22,8 @@ pub mod attrs;
 pub mod builtin_type;
 pub mod item_scope;
 // cide: serde codecs for the disk index.
-pub mod persist;
 pub mod per_ns;
+pub mod persist;
 
 pub mod signatures;
 
@@ -41,6 +41,36 @@ pub mod resolver;
 
 pub mod nameres;
 
+/// cide: runtime overrides for the four `lru = N` caps on this crate's heavy persisted
+/// queries (`file_item_tree_query` 512, `block_item_tree_query` 256, `crate_local_def_map`
+/// 128, `block_def_map` 256 — the attribute literals are the source of truth for the
+/// defaults; attribute arguments cannot name constants, so they are deliberately *not*
+/// mirrored here). `None` = leave the compiled default, `Some(0)` = disable the cap
+/// (salsa's documented convention), anything else = the new capacity. Setting a capacity
+/// counts as a write — apply only where no database snapshot can be live, in practice right
+/// after host construction.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LruCapacities {
+    pub file_item_tree: Option<usize>,
+    pub block_item_tree: Option<usize>,
+    pub crate_def_map: Option<usize>,
+    pub block_def_map: Option<usize>,
+}
+
+impl LruCapacities {
+    pub fn any_set(&self) -> bool {
+        *self != Self::default()
+    }
+}
+
+/// Apply [`LruCapacities`] to a database. One entry point on purpose: the queries live in
+/// two modules and two of their macro-generated companions are private, so each module
+/// contributes a `pub(crate)` applier and this is the only name a consumer needs.
+pub fn set_lru_capacities(db: &mut dyn SourceDatabase, caps: LruCapacities) {
+    item_tree::set_lru_capacities(db, caps);
+    nameres::set_lru_capacities(db, caps);
+}
+
 pub mod src;
 
 pub mod find_path;
@@ -51,6 +81,27 @@ pub mod visibility;
 mod macro_expansion_tests;
 #[cfg(test)]
 mod test_db;
+
+// cide: the applier must reach all four generated setters on a live database — this is the
+// compile-and-run proof that the private companions stay reachable through the per-module
+// appliers, and that setting a capacity on a fresh database does not panic. The eviction
+// *behaviour* under a cap is salsa's own contract, tested in the salsa fork's `tests/lru.rs`.
+#[cfg(test)]
+mod cide_lru_tests {
+    #[test]
+    fn set_lru_capacities_reaches_every_query() {
+        let mut db = crate::test_db::TestDB::default();
+        crate::set_lru_capacities(
+            &mut db,
+            crate::LruCapacities {
+                file_item_tree: Some(8),
+                block_item_tree: Some(8),
+                crate_def_map: Some(8),
+                block_def_map: Some(0),
+            },
+        );
+    }
+}
 
 use std::{
     fmt,
@@ -377,7 +428,9 @@ impl ImplId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub struct BuiltinDeriveImplLoc {
     pub adt: AdtId,
     pub trait_: BuiltinDeriveImplTrait,
@@ -445,7 +498,9 @@ impl EnumVariantId {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub struct Macro2Loc {
     pub container: ModuleId,
     pub id: AstId<ast::MacroDef>,
@@ -456,7 +511,9 @@ pub struct Macro2Loc {
 impl_intern!(Macro2Id, Macro2Loc);
 impl_loc!(Macro2Loc, id: MacroDef, container: ModuleId);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub struct MacroRulesLoc {
     pub container: ModuleId,
     pub id: AstId<ast::MacroRules>,
@@ -488,8 +545,9 @@ impl<'de> serde::Deserialize<'de> for MacroRulesLocFlags {
     }
 }
 
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum MacroExpander {
     Declarative { styles: MacroCallStyles },
     BuiltIn(BuiltinFnLikeExpander),
@@ -499,7 +557,9 @@ pub enum MacroExpander {
     UnimplementedBuiltIn,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub struct ProcMacroLoc {
     pub container: ModuleId,
     pub id: AstId<ast::Fn>,
@@ -770,7 +830,17 @@ pub struct HrtbLifetimeParamId {
     pub local_id: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, salsa::Supertype, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    salsa::Supertype,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub enum ItemContainerId {
     ExternBlockId(ExternBlockId),
     ModuleId(ModuleId),
@@ -780,7 +850,19 @@ pub enum ItemContainerId {
 impl_from!(ModuleId for ItemContainerId);
 
 /// A Data Type
-#[derive(Debug, PartialOrd, Ord, Clone, Copy, PartialEq, Eq, Hash, salsa::Supertype, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug,
+    PartialOrd,
+    Ord,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    salsa::Supertype,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub enum AdtId {
     StructId(StructId),
     UnionId(UnionId),
@@ -789,7 +871,19 @@ pub enum AdtId {
 impl_from!(StructId, UnionId, EnumId for AdtId);
 
 /// A macro
-#[derive(Debug, PartialOrd, Ord, Clone, Copy, PartialEq, Eq, Hash, salsa::Supertype, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug,
+    PartialOrd,
+    Ord,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    salsa::Supertype,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub enum MacroId {
     Macro2Id(Macro2Id),
     MacroRulesId(MacroRulesId),
@@ -870,7 +964,9 @@ pub enum GenericParamId {
 impl_from!(TypeParamId, LifetimeParamId, ConstParamId for GenericParamId);
 
 /// The defs which can be visible in the module.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum ModuleDefId {
     ModuleId(ModuleId),
     FunctionId(FunctionId),

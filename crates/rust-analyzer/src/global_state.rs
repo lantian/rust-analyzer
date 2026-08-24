@@ -266,6 +266,14 @@ impl GlobalState {
         if let Some(capacities) = config.lru_query_capacities_config() {
             analysis_host.update_lru_capacities(capacities);
         }
+        // cide: the LRU-cap overrides, applied here and not inside `DiskIndex::start`
+        // because every construction path — no disk index, restored, cold — flows through
+        // this one return. Setting a capacity counts as a write; nothing can hold a
+        // snapshot of a database this young, so this is the one safe moment.
+        let cide_lru = config.cide_lru();
+        if cide_lru.any_set() {
+            hir_def::set_lru_capacities(analysis_host.raw_database_mut(), cide_lru);
+        }
         let (flycheck_sender, flycheck_receiver) = unbounded();
         let (test_run_sender, test_run_receiver) = unbounded();
 

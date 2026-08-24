@@ -145,6 +145,19 @@ pub fn file_item_tree(db: &dyn SourceDatabase, file_id: HirFileId, krate: Crate)
 // cide: `lru` — with the disk tier, the cap is a working-set bound, not a recompute
 // sentence: an evicted tree reloads from the store in microseconds. 512 of ~3000 trees on
 // a sysroot-sized graph keeps the hot set resident.
+/// cide: apply runtime overrides for this module's two `lru = N` caps. The companion
+/// types the macro generates inherit the functions' visibility (one is private), so the
+/// applier lives here; `None` leaves the compiled default standing, `0` disables the cap —
+/// salsa's own documented convention.
+pub(crate) fn set_lru_capacities(db: &mut dyn SourceDatabase, caps: crate::LruCapacities) {
+    if let Some(n) = caps.file_item_tree {
+        file_item_tree_query::set_lru_capacity(db, n);
+    }
+    if let Some(n) = caps.block_item_tree {
+        block_item_tree_query::set_lru_capacity(db, n);
+    }
+}
+
 #[salsa::tracked(returns(ref), persist, lru = 512)]
 fn file_item_tree_query(
     db: &dyn SourceDatabase,
@@ -345,7 +358,9 @@ pub(crate) trait ItemTreeNode: Clone {
 pub(crate) type ItemTreeAstId<T: ItemTreeNode> = FileAstId<T::Source>;
 
 /// Identifies a particular [`ItemTree`].
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, PartialEq, Eq, Clone, Copy, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub struct TreeId {
     file: HirFileId,
     block: Option<BlockId>,
@@ -377,7 +392,18 @@ impl TreeId {
     }
 }
 
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, PartialOrd, Ord, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug,
+    Copy,
+    Clone,
+    Eq,
+    PartialEq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub struct ModItemId {
     /// The LSB is 0 for small_data and 1 for big_data.
     index: u32,
@@ -637,7 +663,9 @@ pub enum RawVisibility {
 
 /// Whether the item was imported through an explicit `pub(crate) use` or just a `use` without
 /// visibility.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum VisibilityExplicitness {
     Explicit,
     Implicit,

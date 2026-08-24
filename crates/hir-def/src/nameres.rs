@@ -292,7 +292,9 @@ impl std::ops::IndexMut<ModuleId> for DefMap {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Clone, Copy, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, PartialEq, Eq, Clone, Copy, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum ModuleOrigin {
     CrateRoot {
         definition: EditionedFileId,
@@ -400,6 +402,17 @@ pub(crate) struct DefMapPair<'db> {
 // cide: `lru` — def maps are the single largest persisted values; 128 of ~500 crates
 // resident bounds them, and the disk tier makes eviction a reload rather than the
 // several-second name resolution it used to mean.
+/// cide: apply runtime overrides for this module's two `lru = N` caps — see
+/// `item_tree::set_lru_capacities` for the conventions.
+pub(crate) fn set_lru_capacities(db: &mut dyn SourceDatabase, caps: crate::LruCapacities) {
+    if let Some(n) = caps.crate_def_map {
+        crate_local_def_map::set_lru_capacity(db, n);
+    }
+    if let Some(n) = caps.block_def_map {
+        block_def_map::set_lru_capacity(db, n);
+    }
+}
+
 #[salsa::tracked(returns(ref), persist, lru = 128)]
 pub(crate) fn crate_local_def_map(db: &dyn SourceDatabase, crate_id: Crate) -> DefMapPair<'_> {
     let krate = crate_id.data(db);
