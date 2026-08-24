@@ -339,6 +339,14 @@ const KEEP_EPOCHS: u64 = 12;
 /// and reclaiming a few MB is not worth blocking the idle save for.
 const COMPACT_MIN_BYTES: u64 = 64 * 1024 * 1024;
 
+/// Buffered writes flush to redb once this many bytes accumulate. Eviction happens at
+/// revision boundaries **on the write path** — the main loop's own thread, mid-keystroke —
+/// and the first sweep after a warm start evicts everything the caps cannot hold at once,
+/// thousands of memos. A redb write transaction per memo there (even at
+/// `Durability::None`) is what made the server stop answering while the status bar showed
+/// a progress token frozen mid-word; one transaction per this many bytes is not.
+const FLUSH_BYTES: usize = 32 * 1024 * 1024;
+
 struct RedbMemoStore {
     /// `RwLock` for one reason: `Database::compact` is `&mut self`. Reads and writes both
     /// go through redb's own `&self` transactions under the read half (redb serialises its
@@ -352,6 +360,19 @@ struct RedbMemoStore {
     /// writer is single), so touches are recorded here and flushed to [`TOUCH_TABLE`]
     /// during the sweep, which is already in a write transaction.
     touched: std::sync::Mutex<FxHashSet<(u32, u64)>>,
+    /// Writes waiting for a flush — the same single-writer argument as `touched`, but for
+    /// `put`: eviction calls it from the main loop's write path, so it must cost a map
+    /// insert, not a transaction. Flushed in one transaction when [`FLUSH_BYTES`] accumulate
+    /// and at every sweep; `get` consults this map before the file, so a memo evicted and
+    /// re-fetched between flushes is a hit, not a recompute. Lost on a crash — a cache, and
+    /// losing a flush's worth costs recomputes, not correctness.
+    pending: std::sync::Mutex<PendingWrites>,
+}
+
+#[derive(Default)]
+struct PendingWrites {
+    map: rustc_hash::FxHashMap<(u32, u64), Vec<u8>>,
+    bytes: usize,
 }
 
 const MEMO_TABLE: redb::TableDefinition<'static, (u32, u64), &[u8]> =
@@ -379,6 +400,11 @@ fn worth_compacting(file_len: u64, deleted: usize, min_bytes: u64) -> bool {
 
 impl salsa::MemoStore for RedbMemoStore {
     fn get(&self, ingredient: u32, key: u64) -> Option<Vec<u8>> {
+        if let Ok(pending) = self.pending.lock()
+            && let Some(bytes) = pending.map.get(&(ingredient, key))
+        {
+            return Some(bytes.clone());
+        }
         let db = self.db.read().ok()?;
         let txn = db.begin_read().ok()?;
         let table = txn.open_table(MEMO_TABLE).ok()?;
@@ -392,23 +418,49 @@ impl salsa::MemoStore for RedbMemoStore {
     }
 
     fn put(&self, ingredient: u32, key: u64, bytes: &[u8]) {
-        let Ok(db) = self.db.read() else { return };
-        let Ok(mut txn) = db.begin_write() else { return };
-        // A cache, not a database: losing entries on a crash costs a recompute, while an
-        // fsync per evicted memo would make every LRU sweep a disk-bound stall.
-        txn.set_durability(redb::Durability::None);
-        {
-            let Ok(mut table) = txn.open_table(MEMO_TABLE) else { return };
-            let _ = table.insert((ingredient, key), bytes);
-            let Ok(mut touch) = txn.open_table(TOUCH_TABLE) else { return };
-            let _ = touch
-                .insert((ingredient, key), self.epoch.load(std::sync::atomic::Ordering::Relaxed));
+        let flush_due = {
+            let Ok(mut pending) = self.pending.lock() else { return };
+            if let Some(old) = pending.map.insert((ingredient, key), bytes.to_vec()) {
+                pending.bytes -= old.len();
+            }
+            pending.bytes += bytes.len();
+            pending.bytes >= FLUSH_BYTES
+        };
+        if flush_due {
+            self.flush_pending();
         }
-        let _ = txn.commit();
     }
 }
 
 impl RedbMemoStore {
+    /// Drain the pending buffer into the file, one transaction for all of it. The buffer is
+    /// taken quickly and the lock released before redb is touched — a `put` racing this
+    /// lands in the next flush, and `get` keeps its buffer-then-file order either way.
+    fn flush_pending(&self) {
+        let drained = match self.pending.lock() {
+            Ok(mut pending) => std::mem::take(&mut *pending),
+            Err(_) => return,
+        };
+        if drained.map.is_empty() {
+            return;
+        }
+        let Ok(db) = self.db.read() else { return };
+        let Ok(mut txn) = db.begin_write() else { return };
+        // A cache, not a database: losing entries on a crash costs a recompute, while an
+        // fsync per flush would make eviction disk-bound again.
+        txn.set_durability(redb::Durability::None);
+        {
+            let Ok(mut table) = txn.open_table(MEMO_TABLE) else { return };
+            let Ok(mut touch) = txn.open_table(TOUCH_TABLE) else { return };
+            let epoch = self.epoch.load(std::sync::atomic::Ordering::Relaxed);
+            for ((ingredient, key), bytes) in &drained.map {
+                let _ = table.insert((*ingredient, *key), bytes.as_slice());
+                let _ = touch.insert((*ingredient, *key), epoch);
+            }
+        }
+        let _ = txn.commit();
+    }
+
     fn open(db: redb::Database) -> Self {
         let epoch = (|| {
             let txn = db.begin_read().ok()?;
@@ -420,6 +472,7 @@ impl RedbMemoStore {
             db: std::sync::RwLock::new(db),
             epoch: std::sync::atomic::AtomicU64::new(epoch),
             touched: std::sync::Mutex::new(FxHashSet::default()),
+            pending: std::sync::Mutex::new(PendingWrites::default()),
         }
     }
 
@@ -433,6 +486,10 @@ impl RedbMemoStore {
         use redb::{ReadableTable as _, ReadableTableMetadata as _};
         use std::sync::atomic::Ordering;
         let mut stats = SweepStats::default();
+        // Land the buffer first: the sweep reasons over the file, and an entry still in
+        // memory would otherwise be invisible to it (and lost to the reopen path, which
+        // reads only the file).
+        self.flush_pending();
         let epoch = self.epoch.load(Ordering::Relaxed) + 1;
         self.epoch.store(epoch, Ordering::Relaxed);
         let touched = match self.touched.lock() {
@@ -604,6 +661,12 @@ mod tests {
         for key in 0..64u64 {
             store.put(7, key, &bytes);
         }
+        // 4 MiB of puts is under FLUSH_BYTES, so nothing has reached the file yet — and a
+        // memo evicted and re-fetched before any flush must still be a hit, out of the
+        // buffer. Key 0, deliberately: it is the one the loop below keeps warm anyway, so
+        // this get does not disturb the staleness arithmetic the sweep assertions pin.
+        assert!(store.get(7, 0).is_some(), "a buffered write must be readable before any flush");
+        store.flush_pending();
         let before = std::fs::metadata(store_path.as_path()).unwrap().len();
 
         // Keep key 0 warm through every generation; never ask for the rest.
