@@ -80,6 +80,9 @@ pub(crate) struct DiskIndex {
     pub(crate) restore: Option<RestoreInFlight>,
     pub(crate) last_save_revision: salsa::Revision,
     last_save_at: Instant,
+    /// The disk tier, when `install_memo_store` opened one — the same `Arc` that sits in
+    /// salsa's global slot, held here so the save can run the sweep.
+    store: Option<std::sync::Arc<RedbMemoStore>>,
 }
 
 /// The window between "database restored, VFS pre-seeded" and "the disk scan confirmed it".
@@ -115,6 +118,7 @@ impl DiskIndex {
             // database that has no snapshot yet.
             last_save_revision: salsa::Revision::max(),
             last_save_at: Instant::now(),
+            store: None,
         };
         match index.try_restore(config) {
             Ok(Some((host, vfs, in_flight))) => {
@@ -168,8 +172,8 @@ impl DiskIndex {
             return Err("the workspace's linked projects changed".to_owned());
         }
 
-        let db_bytes = std::fs::read(self.dir.join(DB_FILE))
-            .map_err(|e| format!("reading {DB_FILE}: {e}"))?;
+        let db_bytes =
+            std::fs::read(self.dir.join(DB_FILE)).map_err(|e| format!("reading {DB_FILE}: {e}"))?;
         // Salsa's deserializer asserts on malformed id sequences rather than erroring, and a
         // corrupt snapshot must start us cold, not abort the server. The half-restored
         // database inside is dropped whole, so no torn state survives the unwind.
@@ -235,10 +239,7 @@ impl DiskIndex {
             format_version: FORMAT_VERSION,
             build: build_stamp(),
             workspace_key: workspace_key(config),
-            vfs: vfs
-                .iter_all()
-                .map(|(_, path, exists)| (path.clone(), exists))
-                .collect(),
+            vfs: vfs.iter_all().map(|(_, path, exists)| (path.clone(), exists)).collect(),
         };
         let meta = match serde_json::to_vec(&meta) {
             Ok(meta) => meta,
@@ -258,6 +259,12 @@ impl DiskIndex {
             elapsed = ?started.elapsed(),
             "disk index saved",
         );
+        // The store's housekeeping rides the save: same quiescence (no query thread can be
+        // inside a `get`), same blocking-is-accepted moment, and one epoch per snapshot
+        // generation is exactly the clock the expiry rule wants.
+        if let Some(store) = &self.store {
+            store.sweep(&self.dir.join(STORE_FILE), KEEP_EPOCHS, COMPACT_MIN_BYTES);
+        }
     }
 
     /// Is an idle save due? The revision guard is the same shape as the GC block's; the
@@ -305,7 +312,6 @@ fn workspace_key(config: &Config) -> String {
     format!("{:x}", hasher.finish())
 }
 
-
 // --- the disk tier (phase 3) ---------------------------------------------------------------
 
 /// The memo store's sidecar stamp. The store's keys are positional ingredient indices, and
@@ -315,38 +321,206 @@ fn workspace_key(config: &Config) -> String {
 const STORE_FILE: &str = "memos.redb";
 const STORE_STAMP_FILE: &str = "memos.stamp";
 
+/// How many save generations an entry survives untouched before the sweep drops it. Saves
+/// are at least [`SAVE_EVERY`] apart (plus one per shutdown), so with the 300 s cadence this
+/// is roughly an hour of active use in which nobody asked for the memo — and dropping it is
+/// always sound, the store being a cache: the cost of sweeping a memo somebody wanted is
+/// one recompute, the cost of never sweeping was the 2.1 GB store that motivated this.
+const KEEP_EPOCHS: u64 = 12;
+
+/// Below this the file is not worth rewriting: `Database::compact` copies every live page,
+/// and reclaiming a few MB is not worth blocking the idle save for.
+const COMPACT_MIN_BYTES: u64 = 64 * 1024 * 1024;
+
 struct RedbMemoStore {
-    db: redb::Database,
+    /// `RwLock` for one reason: `Database::compact` is `&mut self`. Reads and writes both
+    /// go through redb's own `&self` transactions under the read half (redb serialises its
+    /// single writer internally); only the sweep's compaction takes the write half, which
+    /// also guarantees the no-open-transactions state compaction needs.
+    db: std::sync::RwLock<redb::Database>,
+    /// The current save generation, monotonic per store file, persisted in [`META_TABLE`].
+    epoch: std::sync::atomic::AtomicU64,
+    /// Keys served from the store since the last sweep. `get` must not pay a write
+    /// transaction per hit (hits burst in the tens of thousands on a warm start, and redb's
+    /// writer is single), so touches are recorded here and flushed to [`TOUCH_TABLE`]
+    /// during the sweep, which is already in a write transaction.
+    touched: std::sync::Mutex<FxHashSet<(u32, u64)>>,
 }
 
 const MEMO_TABLE: redb::TableDefinition<'static, (u32, u64), &[u8]> =
     redb::TableDefinition::new("memos");
+/// (ingredient, key) → the epoch it was last written or served. Written at `put` (same
+/// transaction as the value) and at sweep time (the drained `touched` set).
+const TOUCH_TABLE: redb::TableDefinition<'static, (u32, u64), u64> =
+    redb::TableDefinition::new("touch");
+/// Store-wide counters; today only `"epoch"`.
+const STORE_META_TABLE: redb::TableDefinition<'static, &str, u64> =
+    redb::TableDefinition::new("meta");
+
+/// Is an entry stale at sweep time? Saturating, because a `touch` written by a *later* life
+/// of the same store than the epoch counter remembers (a crash between the value commit and
+/// the epoch commit) must read as fresh, not as underflow-ancient.
+fn stale(current_epoch: u64, last_touch: u64, keep: u64) -> bool {
+    current_epoch.saturating_sub(last_touch) > keep
+}
+
+/// Rewrite the file only when the sweep actually freed pages and the file is big enough
+/// for the blocking rewrite to buy anything.
+fn worth_compacting(file_len: u64, deleted: usize, min_bytes: u64) -> bool {
+    deleted > 0 && file_len >= min_bytes
+}
 
 impl salsa::MemoStore for RedbMemoStore {
     fn get(&self, ingredient: u32, key: u64) -> Option<Vec<u8>> {
-        let txn = self.db.begin_read().ok()?;
+        let db = self.db.read().ok()?;
+        let txn = db.begin_read().ok()?;
         let table = txn.open_table(MEMO_TABLE).ok()?;
-        table.get((ingredient, key)).ok()?.map(|guard| guard.value().to_vec())
+        let hit = table.get((ingredient, key)).ok()?.map(|guard| guard.value().to_vec());
+        if hit.is_some()
+            && let Ok(mut touched) = self.touched.lock()
+        {
+            touched.insert((ingredient, key));
+        }
+        hit
     }
 
     fn put(&self, ingredient: u32, key: u64, bytes: &[u8]) {
-        let Ok(mut txn) = self.db.begin_write() else { return };
+        let Ok(db) = self.db.read() else { return };
+        let Ok(mut txn) = db.begin_write() else { return };
         // A cache, not a database: losing entries on a crash costs a recompute, while an
         // fsync per evicted memo would make every LRU sweep a disk-bound stall.
         txn.set_durability(redb::Durability::None);
         {
             let Ok(mut table) = txn.open_table(MEMO_TABLE) else { return };
             let _ = table.insert((ingredient, key), bytes);
+            let Ok(mut touch) = txn.open_table(TOUCH_TABLE) else { return };
+            let _ = touch
+                .insert((ingredient, key), self.epoch.load(std::sync::atomic::Ordering::Relaxed));
         }
         let _ = txn.commit();
     }
+}
+
+impl RedbMemoStore {
+    fn open(db: redb::Database) -> Self {
+        let epoch = (|| {
+            let txn = db.begin_read().ok()?;
+            let table = txn.open_table(STORE_META_TABLE).ok()?;
+            Some(table.get("epoch").ok()??.value())
+        })()
+        .unwrap_or(0);
+        RedbMemoStore {
+            db: std::sync::RwLock::new(db),
+            epoch: std::sync::atomic::AtomicU64::new(epoch),
+            touched: std::sync::Mutex::new(FxHashSet::default()),
+        }
+    }
+
+    /// One save generation's worth of housekeeping, called from [`DiskIndex::save`] after
+    /// the snapshot lands (the same quiescence that makes the serializer's exclusivity real
+    /// means no query thread is inside `get` here): advance the epoch, flush the touches,
+    /// drop entries nothing has asked for in [`KEEP_EPOCHS`] generations, and rewrite the
+    /// file when that freed enough to matter. `keep_epochs`/`compact_min` are parameters so
+    /// the tests can drive the mechanics with real files; production passes the constants.
+    fn sweep(&self, store_path: &AbsPathBuf, keep_epochs: u64, compact_min: u64) -> SweepStats {
+        use redb::{ReadableTable as _, ReadableTableMetadata as _};
+        use std::sync::atomic::Ordering;
+        let mut stats = SweepStats::default();
+        let epoch = self.epoch.load(Ordering::Relaxed) + 1;
+        self.epoch.store(epoch, Ordering::Relaxed);
+        let touched = match self.touched.lock() {
+            Ok(mut touched) => std::mem::take(&mut *touched),
+            Err(_) => FxHashSet::default(),
+        };
+
+        let mut deleted = 0usize;
+        let mut kept = 0usize;
+        {
+            let Ok(db) = self.db.read() else { return stats };
+            let Ok(txn) = db.begin_write() else { return stats };
+            // Durable, unlike the puts: redb pins every `Durability::None` commit as a live
+            // transaction until a durable one lands, and a pinned transaction makes
+            // `compact` below refuse with `TransactionInProgress`. One fsync per save is
+            // nothing next to the snapshot write that just happened.
+            let ok = (|| -> Result<(), redb::Error> {
+                let mut memos = txn.open_table(MEMO_TABLE)?;
+                let mut touch = txn.open_table(TOUCH_TABLE)?;
+                let mut meta = txn.open_table(STORE_META_TABLE)?;
+                meta.insert("epoch", epoch)?;
+                for key in touched {
+                    touch.insert(key, epoch)?;
+                }
+                // An entry with no touch row predates the touch table (or lost a race to a
+                // crash); epoch 0 means it ages out rather than living for ever.
+                let doomed: Vec<(u32, u64)> = memos
+                    .iter()?
+                    .filter_map(|entry| entry.ok())
+                    .map(|(key, _)| key.value())
+                    .filter(|key| {
+                        let last = touch.get(key).ok().flatten().map_or(0, |guard| guard.value());
+                        stale(epoch, last, keep_epochs)
+                    })
+                    .collect();
+                for key in &doomed {
+                    memos.remove(key)?;
+                    touch.remove(key)?;
+                    deleted += 1;
+                }
+                kept = memos.len()? as usize;
+                Ok(())
+            })();
+            if ok.is_err() {
+                return stats;
+            }
+            if txn.commit().is_err() {
+                return stats;
+            }
+        }
+        stats.deleted = deleted;
+        stats.kept = kept;
+
+        let file_len = std::fs::metadata(store_path.as_path()).map_or(0, |m| m.len());
+        if worth_compacting(file_len, deleted, compact_min) {
+            // The write half excludes new `get`/`put` transactions, which is exactly the
+            // exclusive access `compact` needs; a failure (e.g. a transaction we somehow
+            // raced) is logged and costs nothing — the free pages stay reusable in place.
+            if let Ok(mut db) = self.db.write() {
+                match db.compact() {
+                    Ok(did) => {
+                        let after = std::fs::metadata(store_path.as_path()).map_or(0, |m| m.len());
+                        stats.compacted = Some(Ok(did));
+                        tracing::info!(before = file_len, after, "memo store compacted");
+                    }
+                    Err(error) => {
+                        stats.compacted = Some(Err(error.to_string()));
+                        tracing::warn!(%error, "memo store compaction failed");
+                    }
+                }
+            }
+        }
+        if deleted > 0 {
+            tracing::info!(epoch, deleted, kept, "memo store swept");
+        }
+        stats
+    }
+}
+
+/// What a sweep did — read by the tests, ignored by the idle save (the log lines carry the
+/// same facts for a human).
+#[derive(Default)]
+struct SweepStats {
+    deleted: usize,
+    kept: usize,
+    /// `None`: compaction not attempted. `Some(Ok(did))`: redb ran, `did` says whether any
+    /// page moved. `Some(Err)`: redb refused (e.g. a live transaction).
+    compacted: Option<Result<bool, String>>,
 }
 
 impl DiskIndex {
     /// Open the memo store, valid only against a restored (or brand-new) snapshot — see the
     /// stamp constant above. Failures are logged and mean "no disk tier", never a broken
     /// server; a mismatched or unopenable store is deleted and recreated fresh.
-    pub(crate) fn install_memo_store(&self, restored: bool) {
+    pub(crate) fn install_memo_store(&mut self, restored: bool) {
         let store_path = self.dir.join(STORE_FILE);
         let stamp_path = self.dir.join(STORE_STAMP_FILE);
         let stamp = format!("{FORMAT_VERSION}|{}", build_stamp());
@@ -365,11 +539,13 @@ impl DiskIndex {
                 if std::fs::write(&stamp_path, &stamp).is_err() {
                     return;
                 }
-                if salsa::set_global_memo_store(std::sync::Arc::new(RedbMemoStore { db }))
-                    .is_err()
-                {
+                let store = std::sync::Arc::new(RedbMemoStore::open(db));
+                if salsa::set_global_memo_store(store.clone()).is_err() {
                     tracing::warn!("memo store already installed; keeping the existing one");
                 } else {
+                    // The same `Arc` twice on purpose: salsa's global is how eviction and
+                    // fetch reach the store, this field is how `save` reaches the sweep.
+                    self.store = Some(store);
                     tracing::info!(path = %store_path, coherent, "disk tier open");
                 }
             }
@@ -378,5 +554,77 @@ impl DiskIndex {
                 let _ = std::fs::remove_file(&store_path);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ide_db::base_db::salsa::MemoStore as _;
+
+    #[test]
+    fn staleness_is_a_strict_window_and_never_underflows() {
+        // Fresh at the boundary, stale one past it.
+        assert!(!stale(12, 0, 12));
+        assert!(stale(13, 0, 12));
+        assert!(!stale(5, 5, 0));
+        assert!(stale(6, 5, 0));
+        // A touch from ahead of the epoch counter (crash between the value commit and the
+        // epoch commit) reads as fresh, not as u64::MAX generations old.
+        assert!(!stale(3, 7, 2));
+    }
+
+    #[test]
+    fn compaction_needs_both_a_deletion_and_a_file_worth_rewriting() {
+        assert!(!worth_compacting(1 << 30, 0, 64));
+        assert!(!worth_compacting(63, 10, 64));
+        assert!(worth_compacting(64, 1, 64));
+    }
+
+    /// The sweep against a real file: untouched entries age out after `keep` generations, a
+    /// served entry is re-stamped and survives, the epoch survives reopening, and the
+    /// compaction actually shrinks the file.
+    #[test]
+    fn a_swept_store_forgets_the_untouched_and_shrinks() {
+        let dir = std::env::temp_dir().join(format!("cide-store-gc-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store_path = AbsPathBuf::assert_utf8(dir.join(STORE_FILE));
+
+        let store = RedbMemoStore::open(redb::Database::create(store_path.as_path()).unwrap());
+        // Bulky values so the file has real pages to give back.
+        let bytes = vec![0xABu8; 64 * 1024];
+        for key in 0..64u64 {
+            store.put(7, key, &bytes);
+        }
+        let before = std::fs::metadata(store_path.as_path()).unwrap().len();
+
+        // Keep key 0 warm through every generation; never ask for the rest.
+        let mut last = SweepStats::default();
+        for _ in 0..3 {
+            assert!(store.get(7, 0).is_some());
+            last = store.sweep(&store_path, 2, 1);
+        }
+        assert_eq!(last.deleted, 63, "the third sweep is the one that finds them stale");
+        assert_eq!(last.kept, 1);
+        match &last.compacted {
+            Some(Ok(true)) => {}
+            other => panic!("compaction should have run and moved pages: {other:?}"),
+        }
+        assert!(store.get(7, 0).is_some(), "the touched entry must survive the sweeps");
+        assert!(store.get(7, 1).is_none(), "an untouched entry must age out");
+        let after = std::fs::metadata(store_path.as_path()).unwrap().len();
+        assert!(
+            after < before / 2,
+            "compaction should give most of the file back: {before} -> {after}"
+        );
+
+        // The epoch is the store's clock; reopening must not rewind it, or everything
+        // written before a restart would instantly look `KEEP_EPOCHS` old — or ever-fresh.
+        drop(store);
+        let reopened = RedbMemoStore::open(redb::Database::create(store_path.as_path()).unwrap());
+        assert_eq!(reopened.epoch.load(std::sync::atomic::Ordering::Relaxed), 3);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
