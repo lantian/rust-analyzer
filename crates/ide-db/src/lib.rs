@@ -220,12 +220,17 @@ impl RootDatabase {
     ///
     /// `&mut self` because salsa's `as_serialize` demands exclusive access — a save blocks
     /// everything for its duration, which is why the callers run it at shutdown or on the
-    /// idle tick, never inside a request. JSON rather than a compact format because salsa
-    /// 0.28's own serialization needs a self-describing format with borrowed map keys
-    /// (`serialize_seq(None)` + `&str` keys); revisit when upstream lifts that.
-    pub fn serialize_to_vec(&mut self) -> Result<Vec<u8>, serde_json::Error> {
+    /// idle tick, never inside a request. MessagePack in **named** (struct-as-map) mode:
+    /// the same self-describing shape JSON had, so every hand-written codec on both sides
+    /// of this workspace keeps taking its map path, at binary sizes. Compact
+    /// struct-as-array mode is deliberately not used — it breaks any type whose Serialize
+    /// and Deserialize halves disagree about shape (one derived, one hand-written), and
+    /// that class of bug ships silently. The two format preconditions salsa used to fail
+    /// (`serialize_seq(None)`, borrowed `&str` map keys) are fixed in the fork itself, so
+    /// the choice here is economics, not necessity.
+    pub fn serialize_to_vec(&mut self) -> Result<Vec<u8>, rmp_serde::encode::Error> {
         let mut out = Vec::new();
-        let mut serializer = serde_json::Serializer::new(&mut out);
+        let mut serializer = rmp_serde::Serializer::new(&mut out).with_struct_map();
         serde::Serialize::serialize(
             &<dyn salsa::Database>::as_serialize(self),
             &mut serializer,
@@ -265,14 +270,14 @@ impl RootDatabase {
     pub fn from_persisted(
         bytes: &[u8],
         lru_capacity: Option<u16>,
-    ) -> Result<RootDatabase, serde_json::Error> {
+    ) -> Result<RootDatabase, rmp_serde::decode::Error> {
         let mut db = RootDatabase {
             storage: ManuallyDrop::new(salsa::Storage::default()),
             files: Default::default(),
             crates_map: Default::default(),
             nonce: Nonce::new(),
         };
-        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        let mut deserializer = rmp_serde::Deserializer::from_read_ref(bytes);
         <dyn salsa::Database>::deserialize(&mut db, &mut deserializer)?;
 
         // Register the database views the restored memos validate through. Normally a
