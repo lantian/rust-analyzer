@@ -281,6 +281,22 @@ impl GlobalState {
 
         let last_gc_revision = analysis_host.raw_database().nonce_and_revision().1;
 
+        // cide: every pre-seeded file needs a line-endings entry NOW, not when the scan
+        // confirms it. Upstream fills that map in `process_changes`, but a seeded file
+        // whose bytes hash-match the disk scan produces *no* change event, so nothing
+        // downstream would ever insert one — and `file_line_index` indexes the map
+        // (`self.vfs.read().1[&file_id]`), so the first goto-definition after a restore
+        // panicked with "no entry found for key" on every *unchanged* file, and the
+        // flycheck diagnostics task died the same way, leaving its progress token open for
+        // ever ("cargo check", yellow, stuck). `Unix` is correct, not a guess: the seeded
+        // text is the snapshot's *normalized* FileText, so a file that hash-matches it is
+        // LF on disk by construction; a CRLF file never matches, reloads through the
+        // ordinary path, and overwrites this entry with the truth.
+        let prefilled_endings: FxHashMap<FileId, LineEndings> = prefilled_vfs
+            .iter()
+            .map(|(id, _)| (id, LineEndings::Unix))
+            .collect();
+
         let mut this = GlobalState {
             sender,
             req_queue: ReqQueue::default(),
@@ -325,7 +341,7 @@ impl GlobalState {
 
             fetch_ws_receiver: None,
 
-            vfs: Arc::new(RwLock::new((prefilled_vfs, Default::default()))),
+            vfs: Arc::new(RwLock::new((prefilled_vfs, prefilled_endings))),
             vfs_config_version: 0,
             vfs_progress_config_version: 0,
             vfs_span: None,
