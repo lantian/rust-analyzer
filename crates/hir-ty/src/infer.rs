@@ -1089,7 +1089,7 @@ pub enum UpvarCapture {
 
 #[salsa::tracked]
 impl<'db> InferenceResult<'db> {
-    #[salsa::tracked(returns(ref), cycle_result = infer_cycle_result)]
+    #[salsa::tracked(returns(ref), cycle_result = infer_cycle_result, lru = 2048)]
     fn for_body(db: &dyn HirDatabase, def: DefWithBodyId) -> InferenceResult<'_> {
         infer_query(db, def)
     }
@@ -1099,7 +1099,7 @@ impl<'db> InferenceResult<'db> {
     /// Returns an `InferenceResult` containing type information for array lengths,
     /// const generic arguments, and other const expressions appearing in type
     /// positions within the item's signature.
-    #[salsa::tracked(returns(ref), cycle_result = infer_anon_const_cycle_result)]
+    #[salsa::tracked(returns(ref), cycle_result = infer_anon_const_cycle_result, lru = 2048)]
     fn for_anon_const(db: &'db dyn HirDatabase, def: AnonConstId<'db>) -> InferenceResult<'db> {
         infer_anon_const_query(db, def)
     }

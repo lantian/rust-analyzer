@@ -42,6 +42,21 @@ use crate::{
     traits::{ParamEnvAndCrate, StoredParamEnvAndCrate},
 };
 
+// cide: why nothing in this database carries `persist`, measured against the disk index
+// (see rust-analyzer/src/cide_persist.rs). `InferenceResult` — and every other value here —
+// is saturated with `StoredTy`/`StoredGenericArgs`: `intern::Interned` pointers into the
+// process-global GC type arena (`impl_internable!(gc; TyInterned)`), not salsa ids. The
+// interned payload is `WithCachedTypeInfo<rustc_type_ir::TyKind<DbInterner>>` — an external
+// crate's recursive enum family (~25 mutually recursive types over the `Interner` trait)
+// with no serde surface, whose caches must be recomputed through `Ty::new` on revival.
+// Persisting inference therefore means hand-writing a recursive re-interning codec for the
+// whole rustc_type_ir surface — a rustc-scale serialization project (rustc's own answer is
+// `TyEncoder`/`TyDecoder`, which the ra-ap crates deliberately do not carry) — and every
+// candidate that looks free of it (the impl maps' `SimplifiedType<SolverDefId>`) re-enters
+// it through `SolverDefId`'s interned variants (`AnonConstId`'s loc holds a `StoredTy`).
+// What bounds this database's memory instead is `lru` caps on the heavy queries (infer,
+// MIR, layout); eviction recomputes — the disk tier's reload serves only persisted queries
+// — and `collect_ty_garbage` on the GC tick releases the arena the dropped memos held.
 #[salsa::db]
 pub trait HirDatabase: SourceDatabase + 'static {
     /// Manual implementation of upcasting from `dyn SourceDatabase` to `dyn HirDatabase`.

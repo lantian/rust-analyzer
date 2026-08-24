@@ -235,7 +235,7 @@ impl<'db> Filler<'db> {
     }
 }
 
-#[salsa::tracked(returns(as_ref), cycle_result = monomorphized_mir_body_cycle_result)]
+#[salsa::tracked(returns(as_ref), cycle_result = monomorphized_mir_body_cycle_result, lru = 256)]
 pub fn monomorphized_mir_body_query<'db>(
     db: &'db dyn HirDatabase,
     owner: InferBodyId<'db>,
