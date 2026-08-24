@@ -13,7 +13,7 @@ use triomphe::Arc;
 
 use crate::{ExpandError, ExpandErrorKind, ExpandResult, tt};
 
-#[derive(Copy, Clone, Eq, PartialEq, PartialOrd, Ord, Debug, Hash)]
+#[derive(Copy, Clone, Eq, PartialEq, PartialOrd, Ord, Debug, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum ProcMacroKind {
     CustomDerive,
     Bang,
@@ -256,7 +256,10 @@ impl PartialEq for ProcMacro {
 }
 
 /// A custom proc-macro expander handle. This handle together with its crate resolves to a [`ProcMacro`]
-#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
+// cide: the u32 indexes into the `ProcMacros` input, which restores through the
+// placeholder codec above and is re-set immediately after — the index is only meaningful
+// once that repair has run, which `RootDatabase::from_persisted` guarantees.
+#[derive(Debug, Clone, Copy, Eq, PartialEq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct CustomProcMacroExpander {
     proc_macro_id: u32,
 }

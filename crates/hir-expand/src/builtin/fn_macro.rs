@@ -26,7 +26,7 @@ use crate::{
 
 macro_rules! register_builtin {
     ( $EXPANDER:ident: $(($name:ident, $kind: ident) => $expand:ident),* $(,)? ) => {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
         pub enum $EXPANDER {
             $($kind),*
         }

@@ -13,6 +13,9 @@ rust-version.workspace = true
 doctest = false
 
 [dependencies]
+# cide: serde for the disk index.
+serde.workspace = true
+serde_derive.workspace = true
 arrayvec.workspace = true
 text-size.workspace = true
 rustc-hash.workspace = true
@@ -24,6 +27,10 @@ ra-ap-rustc_lexer.workspace = true
 
 [features]
 in-rust-tree = []
+
+[dev-dependencies]
+# cide: the TopSubtree serde round-trip test.
+serde_json.workspace = true
 
 [lints]
 workspace = true

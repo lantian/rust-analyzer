@@ -68,7 +68,8 @@ impl fmt::Display for ParseError {
 pub struct ExpandError {
     pub inner: Arc<(Span, ExpandErrorKind)>,
 }
-#[derive(Debug, PartialEq, Eq, Clone, Hash)]
+// cide: serde for the disk index (reachable through hir-expand's ExpandError).
+#[derive(Debug, PartialEq, Eq, Clone, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub enum ExpandErrorKind {
     BindingError(Box<Box<str>>),
     UnresolvedBinding(Box<Box<str>>),

@@ -54,7 +54,12 @@ pub const NO_DOWNMAP_ERASED_FILE_AST_ID_MARKER: ErasedFileAstId =
     ErasedFileAstId(pack_hash_index_and_kind(0, 0, ErasedFileAstIdKind::NoDownmap as u32));
 
 /// This is a type erased FileAstId.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+// cide: a packed u32 on the wire. No validation on the way back in, deliberately: no
+// accessor unsafely trusts the packing (an unknown kind reads as `Unknown`), so a corrupt
+// value degrades to a miss rather than UB, and the disk-index restore wraps everything in
+// a discard-on-panic anyway.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[serde(transparent)]
 pub struct ErasedFileAstId(u32);
 
 impl fmt::Debug for ErasedFileAstId {
@@ -288,6 +293,21 @@ pub trait AstIdNode: AstNode {}
 pub struct FileAstId<N> {
     raw: ErasedFileAstId,
     _marker: PhantomData<fn() -> N>,
+}
+
+// cide: hand-written rather than derived, because the derive would demand `N: Serialize`
+// and `N` is always a syntax node type that never will be. The phantom carries no data;
+// the erased id is the whole value.
+impl<N> serde::Serialize for FileAstId<N> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.raw.serialize(serializer)
+    }
+}
+
+impl<'de, N> serde::Deserialize<'de> for FileAstId<N> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(FileAstId { raw: ErasedFileAstId::deserialize(deserializer)?, _marker: PhantomData })
+    }
 }
 
 /// Traits are manually implemented because `derive` adds redundant bounds.

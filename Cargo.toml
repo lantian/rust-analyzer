@@ -103,13 +103,13 @@ lsp-server = { version = "0.7.9" }
 # non-local crates
 anyhow = "1.0.98"
 arrayvec = "0.7.6"
-bitflags = "2.9.1"
+bitflags = { version = "2.9.1", features = ["serde"] } # cide: MacroCallStyles et al in the disk index
 cargo_metadata = "0.23.1"
 camino = "1.2.2"
 crossbeam-channel = "0.5.15"
 dissimilar = "1.0.10"
 dot = "0.1.4"
-either = "1.15.0"
+either = { version = "1.15.0", features = ["serde"] } # cide: DefMap in the disk index
 expect-test = "1.5.1"
 indexmap = { version = "2.9.0", features = ["serde"] }
 itertools = "0.15.0"
@@ -144,10 +144,12 @@ smallvec = { version = "1.15.1", features = [
     "const_new",
     "union",
     "const_generics",
+    # cide: ModPath segments et al in the disk index
+    "serde",
 ] }
 smol_str = "0.3.2"
 temp-dir = "0.2.0"
-text-size = "1.1.1"
+text-size = { version = "1.1.1", features = ["serde"] } # cide: Span in the disk index
 toml = "1.1.2"
 tracing = { version = "0.1.41", default-features = false, features = ["std"] }
 tracing-tree = "0.4.0"
@@ -162,7 +164,7 @@ tracing-subscriber = { version = "0.3.20", default-features = false, features = 
 triomphe = { version = "0.1.14", default-features = false, features = ["std"] }
 url = "2.5.4"
 xshell = "0.2.7"
-thin-vec = "0.2.16"
+thin-vec = { version = "0.2.16", features = ["serde"] } # cide: ItemTree/ItemScope in the disk index
 petgraph = { version = "0.8.2", default-features = false }
 hashbrown = { version = "0.17.0", features = [
     "inline-more",

@@ -75,7 +75,9 @@ impl Span {
 /// Spans represent a region of code, used by the IDE to be able link macro inputs and outputs
 /// together. Positions in spans are relative to some [`SpanAnchor`] to make them more incremental
 /// friendly.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+// cide: serde for the disk index, salsa builds only — the proc-macro server's stub
+// `salsa::Id` has none and needs none.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct Span {
     /// The text range of this span, relative to the anchor.
     /// We need the anchor for incrementality, as storing absolute ranges will require
@@ -119,7 +121,7 @@ impl fmt::Display for Span {
     }
 }
 
-#[derive(Copy, Clone, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
 pub struct SpanAnchor {
     pub file_id: EditionedFileId,
     pub ast_id: ErasedFileAstId,
@@ -234,7 +236,21 @@ impl<'de> serde::Deserialize<'de> for EditionedFileId {
 
 #[cfg(not(feature = "salsa"))]
 mod salsa {
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+    // cide: serde so `MacroCallId` derives in this build too — a bare u32; only the real
+    // salsa build has an interner these could be checked against.
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        PartialEq,
+        Eq,
+        Hash,
+        PartialOrd,
+        Ord,
+        serde_derive::Serialize,
+        serde_derive::Deserialize,
+    )]
+    #[serde(transparent)]
     pub struct Id(u32);
 }
 
@@ -260,5 +276,20 @@ pub struct HirFileId(pub salsa::Id);
 
 /// `MacroCallId` identifies a particular macro invocation, like
 /// `println!("Hello, {}", world)`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+// cide: on the wire this is its raw salsa id, valid because the `MacroCallId` interned
+// struct in hir-expand is `persist` and immortal — the restored interner holds the same
+// ids. `salsa::Id`'s own serde (persistence feature) does the bit-level honesty.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
+#[serde(transparent)]
 pub struct MacroCallId(pub salsa::Id);

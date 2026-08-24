@@ -21,6 +21,21 @@ bitflags::bitflags! {
     }
 }
 
+// cide: on the wire the flags are their bits. `from_bits_truncate` rather than an error on
+// unknown bits: a future style bit in a snapshot degrades to "style not supported", which
+// recomputes — the same answer an unknown style should get anywhere.
+impl serde::Serialize for MacroCallStyles {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u8(self.bits())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for MacroCallStyles {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(MacroCallStyles::from_bits_truncate(u8::deserialize(deserializer)?))
+    }
+}
+
 impl From<MacroCallStyle> for MacroCallStyles {
     fn from(kind: MacroCallStyle) -> Self {
         match kind {

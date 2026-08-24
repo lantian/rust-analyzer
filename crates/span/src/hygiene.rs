@@ -41,7 +41,13 @@ const _: () = {
     use salsa::plumbing as zalsa_;
     use salsa::plumbing::interned as zalsa_struct_;
 
-    #[derive(Clone, Eq, Debug)]
+    // cide: the derive is what `Configuration::serialize`/`deserialize` below forward to.
+    // Deserialization must NOT re-intern — salsa allocates the slot itself — and because
+    // `Hash`/`PartialEq` deliberately ignore the two self-referential fields, the restored
+    // key map is identical to what live interning would have produced, so post-restore
+    // `SyntaxContext::new` calls dedup onto the restored ids. That property is what makes a
+    // restore *sound* rather than merely fast.
+    #[derive(Clone, Eq, Debug, serde_derive::Serialize, serde_derive::Deserialize)]
     pub struct SyntaxContextData {
         outer_expn: Option<MacroCallId>,
         outer_transparency: Transparency,
@@ -110,23 +116,27 @@ const _: () = {
             salsa::plumbing::Location { file: file!(), line: line!() };
         const DEBUG_NAME: &'static str = "SyntaxContextData";
         const REVISIONS: std::num::NonZeroUsize = std::num::NonZeroUsize::MAX;
-        const PERSIST: bool = false;
+        // cide: on for the disk index. Immortal (`REVISIONS = MAX`) makes this the cheap
+        // persistence case twice over: slots are dense so the allocation-order restore
+        // assert holds, and salsa drops persisted-memo edges to immortal interneds as
+        // covered by the base inputs.
+        const PERSIST: bool = true;
 
         type Fields<'a> = SyntaxContextData;
         type Struct<'a> = SyntaxContext;
 
-        fn serialize<S>(_: &Self::Fields<'_>, _: S) -> Result<S::Ok, S::Error>
+        fn serialize<S>(value: &Self::Fields<'_>, serializer: S) -> Result<S::Ok, S::Error>
         where
             S: zalsa_::serde::Serializer,
         {
-            unimplemented!("attempted to serialize value that set `PERSIST` to false")
+            zalsa_::serde::Serialize::serialize(value, serializer)
         }
 
-        fn deserialize<'de, D>(_: D) -> Result<Self::Fields<'static>, D::Error>
+        fn deserialize<'de, D>(deserializer: D) -> Result<Self::Fields<'static>, D::Error>
         where
             D: zalsa_::serde::Deserializer<'de>,
         {
-            unimplemented!("attempted to deserialize value that cannot set `PERSIST` to false");
+            zalsa_::serde::Deserialize::deserialize(deserializer)
         }
     }
 
@@ -323,6 +333,32 @@ const _: () = {
     }
 };
 
+// cide: on the wire a `SyntaxContext` is its raw u32. Manual rather than the macro's
+// `AsId` route because `as_id()` panics on roots — roots live *above* the salsa id range —
+// and a root is a perfectly ordinary value to find inside interned hygiene data. The
+// invariant (`from_u32`'s safety contract) is re-checked as a deserialize error.
+#[cfg(feature = "salsa")]
+impl serde::Serialize for SyntaxContext {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u32(self.into_u32())
+    }
+}
+
+#[cfg(feature = "salsa")]
+impl<'de> serde::Deserialize<'de> for SyntaxContext {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = u32::deserialize(deserializer)?;
+        // SAFETY: checked to be a root or a valid id index, which is `from_u32`'s contract.
+        let ctx = unsafe { SyntaxContext::from_u32(raw) };
+        if !ctx.is_root() && raw >= salsa::Id::MAX_U32 {
+            return Err(serde::de::Error::custom(format_args!(
+                "invalid SyntaxContext: {raw:#x}"
+            )));
+        }
+        Ok(ctx)
+    }
+}
+
 #[cfg(feature = "salsa")]
 impl<'db> SyntaxContext {
     const MAX_ROOT_ID: u32 = salsa::Id::MAX_U32 + Edition::LATEST as u32;
@@ -433,8 +469,21 @@ impl<'db> SyntaxContext {
             })
     }
 }
+// cide: serde in this build too (a bare u32 — no interner to validate against), so `Span`
+// serializes identically with and without salsa and `tt` can derive unconditionally.
 #[cfg(not(feature = "salsa"))]
-#[derive(Copy, Clone, PartialEq, PartialOrd, Eq, Ord, Hash)]
+#[derive(
+    Copy,
+    Clone,
+    PartialEq,
+    PartialOrd,
+    Eq,
+    Ord,
+    Hash,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
+#[serde(transparent)]
 pub struct SyntaxContext(u32);
 
 #[cfg(not(feature = "salsa"))]
@@ -453,7 +502,17 @@ impl SyntaxContext {
 
 /// A property of a macro expansion that determines how identifiers
 /// produced by that expansion are resolved.
-#[derive(Copy, Clone, PartialEq, Eq, PartialOrd, Hash, Debug)]
+#[derive(
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Hash,
+    Debug,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub enum Transparency {
     /// Identifier produced by a transparent expansion is always resolved at call-site.
     /// Call-site spans in procedural macros, hygiene opt-out in `macro` should use this.

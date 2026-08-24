@@ -13,6 +13,9 @@ rust-version.workspace = true
 doctest = false
 
 [dependencies]
+# cide: serde for the disk index.
+serde.workspace = true
+serde_derive.workspace = true
 cov-mark = "2.0.0"
 rustc-hash.workspace = true
 smallvec.workspace = true

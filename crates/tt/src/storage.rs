@@ -1124,6 +1124,12 @@ impl TopSubtree {
         encode_all(tts.into_iter(), span_frequencies, symbols)
     }
 
+    /// cide: the number of flat tokens, top subtree included — the length serde's codec
+    /// round-trips through.
+    pub fn flat_len(&self) -> usize {
+        self.len
+    }
+
     pub fn from_subtree(subtree: SubtreeView<'_>) -> Self {
         let mut builder = TopSubtreeBuilder::new(subtree.top_subtree().delimiter);
         builder.extend_with_tt(subtree.token_trees());
@@ -1412,4 +1418,66 @@ impl TopSubtreeBuilder {
 pub struct SubtreeBuilderRestorePoint {
     unclosed_subtree_indices_len: usize,
     token_trees_len: usize,
+}
+
+
+// cide: on the wire a `TopSubtree` is its flat token stream. The varint `buffer` is an
+// internal encoding with private frequency tables — serializing it byte-for-byte would
+// freeze an implementation detail into the disk format — while `from_serialized` recomputes
+// the tables, so the restored encoding is canonical whatever wrote the snapshot. The first
+// element must be the top subtree; `from_serialized` indexes past it unconditionally, so an
+// empty or malformed stream is refused as a deserialize error rather than a panic.
+impl serde::Serialize for TopSubtree {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.as_token_trees().iter_flat_tokens())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TopSubtree {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let tts = Vec::<TokenTree>::deserialize(deserializer)?;
+        match tts.first() {
+            Some(TokenTree::Subtree(_)) => Ok(TopSubtree::from_serialized(tts)),
+            _ => Err(serde::de::Error::custom(
+                "a TopSubtree token stream must begin with its top subtree",
+            )),
+        }
+    }
+}
+
+#[cfg(test)]
+mod cide_serde_tests {
+    use super::*;
+    use crate::{Ident, IdentIsRaw, Leaf, Punct, Spacing};
+    use intern::Symbol;
+    use span::{Edition, ErasedFileAstId, Span, SpanAnchor, SyntaxContext, TextRange};
+
+    #[test]
+    fn a_top_subtree_round_trips_through_its_flat_tokens() {
+        let span = Span {
+            range: TextRange::empty(0.into()),
+            anchor: SpanAnchor {
+                file_id: span::EditionedFileId::new(span::FileId::from_raw(0), Edition::CURRENT),
+                ast_id: ErasedFileAstId::from_raw(0),
+            },
+            // SAFETY: without the salsa feature (this crate's configuration of span) every
+            // u32 is a valid context — see `from_u32`'s own doc there.
+            ctx: unsafe { SyntaxContext::from_u32(0) },
+        };
+        let original = TopSubtree::invisible_from_leaves(
+            span,
+            [
+                Leaf::Ident(Ident {
+                    sym: Symbol::intern("hello"),
+                    span,
+                    is_raw: IdentIsRaw::No,
+                }),
+                Leaf::Punct(Punct { char: ',', spacing: Spacing::Alone, span }),
+            ],
+        );
+        let json = serde_json::to_string(&original).expect("serializes");
+        let restored: TopSubtree = serde_json::from_str(&json).expect("deserializes");
+        assert_eq!(original, restored, "the flat stream must be the whole identity");
+    }
+
 }

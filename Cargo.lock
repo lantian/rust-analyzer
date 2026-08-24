@@ -133,6 +133,9 @@ name = "bitflags"
 version = "2.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "84d7ced0ae9557296835c32bf1b1e02b44c746701f898460fb000d7eaa84f00a"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "block2"
@@ -560,6 +563,9 @@ name = "either"
 version = "1.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "91622ff5e7162018101f2fea40d6ebf4a78bbe5a49736a2020649edf9693679e"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "embedded-io"
@@ -881,6 +887,7 @@ dependencies = [
  "rustc_apfloat",
  "salsa",
  "serde",
+ "serde_derive",
  "smallvec",
  "span",
  "stdx",
@@ -910,6 +917,7 @@ dependencies = [
  "rustc-hash 2.1.2",
  "salsa",
  "serde",
+ "serde_derive",
  "smallvec",
  "span",
  "stdx",
@@ -1510,6 +1518,8 @@ dependencies = [
  "ra-ap-rustc_lexer",
  "rustc-hash 2.1.2",
  "salsa",
+ "serde",
+ "serde_derive",
  "smallvec",
  "span",
  "stdx",
@@ -2642,6 +2652,9 @@ name = "smallvec"
 version = "1.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "smol_str"
@@ -2676,6 +2689,7 @@ dependencies = [
  "rustc-hash 2.1.2",
  "salsa",
  "serde",
+ "serde_derive",
  "stdx",
  "syntax",
  "text-size 1.1.1 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -2846,6 +2860,9 @@ name = "text-size"
 version = "1.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f18aa187839b2bdb1ad2fa35ead8c4c2976b64e4363c386d45ac0f7ee85c9233"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "thin-vec"
@@ -3128,6 +3145,9 @@ dependencies = [
  "intern",
  "ra-ap-rustc_lexer",
  "rustc-hash 2.1.2",
+ "serde",
+ "serde_derive",
+ "serde_json",
  "span",
  "stdx",
  "text-size 1.1.1 (registry+https://github.com/rust-lang/crates.io-index)",

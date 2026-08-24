@@ -43,6 +43,23 @@ pub struct Interned<T: Internable> {
     arc: Arc<T>,
 }
 
+// cide: an `Interned<T>` on the wire is its `T`, re-interned on the way back — required,
+// not merely acceptable: equality and hashing are pointer-based, so only `Interned::new`
+// can make a restored value compare equal to a freshly computed one. The `const` assert
+// inside `new` turns any GC'd internable into a compile error here, which is the right
+// answer — a GC'd intern's identity cannot round-trip through bytes.
+impl<T: Internable + serde::Serialize> serde::Serialize for Interned<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        T::serialize(&self.arc, serializer)
+    }
+}
+
+impl<'de, T: Internable + serde::Deserialize<'de>> serde::Deserialize<'de> for Interned<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(Interned::new(T::deserialize(deserializer)?))
+    }
+}
+
 impl<T: Internable> Interned<T> {
     #[inline]
     pub fn new(obj: T) -> Self {
