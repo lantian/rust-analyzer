@@ -594,10 +594,7 @@ impl GlobalState {
             if self.task_pool.handle.is_empty()
                 && self.fmt_pool.handle.is_empty()
                 && self.vfs_done
-                && self
-                    .disk_index
-                    .as_ref()
-                    .is_some_and(|di| di.idle_save_due(current_revision))
+                && self.disk_index.as_ref().is_some_and(|di| di.idle_save_due(current_revision))
             {
                 let vfs = self.vfs.clone();
                 let config = self.config.clone();

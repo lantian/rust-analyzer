@@ -195,9 +195,8 @@ impl Files {
                     .to(source_root_id);
             }
             Entry::Vacant(vacant) => {
-                let file_source_root = FileSourceRootInput::builder(source_root_id, id)
-                    .durability(durability)
-                    .new(db);
+                let file_source_root =
+                    FileSourceRootInput::builder(source_root_id, id).durability(durability).new(db);
                 vacant.insert(file_source_root);
             }
         };

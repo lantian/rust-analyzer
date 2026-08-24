@@ -442,7 +442,6 @@ impl flags::AnalysisStats {
         // `Crate::modules` restored garbage, and only re-asking real queries proves the
         // `Files`/`CratesMap`/`ProcMacros` repairs actually ran.
         if let Some(persist_path) = &self.persist {
-
             // Run the one persisted tracked query for every source root before saving, so
             // the snapshot carries memos and not only inputs — nothing else in this command
             // happens to call it. The answers double as the roundtrip oracle below.

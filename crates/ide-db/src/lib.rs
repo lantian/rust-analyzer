@@ -231,10 +231,7 @@ impl RootDatabase {
     pub fn serialize_to_vec(&mut self) -> Result<Vec<u8>, rmp_serde::encode::Error> {
         let mut out = Vec::new();
         let mut serializer = rmp_serde::Serializer::new(&mut out).with_struct_map();
-        serde::Serialize::serialize(
-            &<dyn salsa::Database>::as_serialize(self),
-            &mut serializer,
-        )?;
+        serde::Serialize::serialize(&<dyn salsa::Database>::as_serialize(self), &mut serializer)?;
         Ok(out)
     }
 

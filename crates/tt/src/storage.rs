@@ -1420,7 +1420,6 @@ pub struct SubtreeBuilderRestorePoint {
     token_trees_len: usize,
 }
 
-
 // cide: on the wire a `TopSubtree` is its flat token stream. The varint `buffer` is an
 // internal encoding with private frequency tables — serializing it byte-for-byte would
 // freeze an implementation detail into the disk format — while `from_serialized` recomputes
@@ -1467,11 +1466,7 @@ mod cide_serde_tests {
         let original = TopSubtree::invisible_from_leaves(
             span,
             [
-                Leaf::Ident(Ident {
-                    sym: Symbol::intern("hello"),
-                    span,
-                    is_raw: IdentIsRaw::No,
-                }),
+                Leaf::Ident(Ident { sym: Symbol::intern("hello"), span, is_raw: IdentIsRaw::No }),
                 Leaf::Punct(Punct { char: ',', spacing: Spacing::Alone, span }),
             ],
         );
@@ -1479,5 +1474,4 @@ mod cide_serde_tests {
         let restored: TopSubtree = serde_json::from_str(&json).expect("deserializes");
         assert_eq!(original, restored, "the flat stream must be the whole identity");
     }
-
 }

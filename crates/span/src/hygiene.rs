@@ -351,9 +351,7 @@ impl<'de> serde::Deserialize<'de> for SyntaxContext {
         // SAFETY: checked to be a root or a valid id index, which is `from_u32`'s contract.
         let ctx = unsafe { SyntaxContext::from_u32(raw) };
         if !ctx.is_root() && raw >= salsa::Id::MAX_U32 {
-            return Err(serde::de::Error::custom(format_args!(
-                "invalid SyntaxContext: {raw:#x}"
-            )));
+            return Err(serde::de::Error::custom(format_args!("invalid SyntaxContext: {raw:#x}")));
         }
         Ok(ctx)
     }

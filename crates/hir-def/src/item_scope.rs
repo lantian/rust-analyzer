@@ -30,7 +30,9 @@ pub struct PerNsGlobImports {
     macros: FxHashSet<(ModuleId, Name)>,
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum ImportOrExternCrate {
     Glob(GlobId),
     Import(ImportId),
@@ -71,7 +73,9 @@ impl ImportOrExternCrate {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum ImportOrGlob {
     Glob(GlobId),
     Import(ImportId),
@@ -86,7 +90,9 @@ impl ImportOrGlob {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum ImportOrDef {
     Import(ImportId),
     Glob(GlobId),
@@ -97,14 +103,36 @@ pub enum ImportOrDef {
 impl_from!(ImportOrExternCrate { Import, Glob, ExternCrate } for ImportOrDef);
 impl_from!(ImportOrGlob { Import, Glob } for ImportOrDef);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Ord,
+    PartialOrd,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub struct ImportId {
     pub use_: UseId,
     #[serde(with = "crate::persist::idx")]
     pub idx: Idx<ast::UseTree>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Ord, PartialOrd, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    Ord,
+    PartialOrd,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub struct GlobId {
     pub use_: UseId,
     #[serde(with = "crate::persist::idx")]

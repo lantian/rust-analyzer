@@ -76,8 +76,7 @@ pub fn deserialize_source_root_input<'de, D: serde::Deserializer<'de>>(
 
 // --- Crate: (data, extra_data, workspace_data, cfg_options, env) ---------------------------
 
-type CrateFields =
-    (BuiltCrateData, ExtraCrateData, Arc<CrateWorkspaceData>, cfg::CfgOptions, Env);
+type CrateFields = (BuiltCrateData, ExtraCrateData, Arc<CrateWorkspaceData>, cfg::CfgOptions, Env);
 
 pub fn serialize_crate<S: serde::Serializer>(
     fields: &CrateFields,
@@ -89,13 +88,10 @@ pub fn serialize_crate<S: serde::Serializer>(
 pub fn deserialize_crate<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<CrateFields, D::Error> {
-    let (data, extra, workspace_data, cfg_options, env) = <(
-        BuiltCrateData,
-        ExtraCrateData,
-        CrateWorkspaceData,
-        cfg::CfgOptions,
-        Env,
-    )>::deserialize(deserializer)?;
+    let (data, extra, workspace_data, cfg_options, env) =
+        <(BuiltCrateData, ExtraCrateData, CrateWorkspaceData, cfg::CfgOptions, Env)>::deserialize(
+            deserializer,
+        )?;
     Ok((data, extra, Arc::new(workspace_data), cfg_options, env))
 }
 

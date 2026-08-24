@@ -17,7 +17,17 @@ use smallvec::SmallVec;
 use span::{Edition, SyntaxContext};
 use syntax::{AstNode, SyntaxToken, ast};
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub struct ModPath {
     pub kind: PathKind,
     segments: SmallVec<[Name; 1]>,
@@ -25,7 +35,18 @@ pub struct ModPath {
 
 intern::impl_internable!(ModPath);
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug,
+    Copy,
+    Clone,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub enum PathKind {
     Plain,
     /// `self::` is `Super(0)`

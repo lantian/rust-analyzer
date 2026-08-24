@@ -6,7 +6,9 @@ use triomphe::Arc;
 
 // cide: serde on everything here for the disk index; `TargetLoadError` is manual below
 // because triomphe's `Arc<str>` has no serde of its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum Arch {
     // Only what we need is present here.
     Wasm32,

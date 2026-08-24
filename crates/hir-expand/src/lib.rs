@@ -263,7 +263,9 @@ pub struct MacroCallLoc {
     pub macro_depth: u32,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub struct MacroDefId {
     pub krate: Crate,
     pub edition: Edition,
@@ -272,7 +274,9 @@ pub struct MacroDefId {
     pub allow_internal_unsafe: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum MacroDefKind {
     Declarative(AstId<ast::Macro>, MacroCallStyles),
     BuiltIn(AstId<ast::Macro>, BuiltinFnLikeExpander),
@@ -1511,7 +1515,9 @@ pub fn resolve_span(db: &dyn SourceDatabase, Span { range, anchor, ctx: _ }: Spa
 ///
 /// `ExpandTo` captures this bit of information about a particular macro call
 /// site.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum ExpandTo {
     Statements,
     Items,
@@ -1591,7 +1597,17 @@ impl From<MacroCallId> for span::MacroCallId {
 
 // cide: derived serde (externally tagged), NOT an id-only codec — recovering the variant
 // from a bare id needs the database's page tables, and serde has no database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, salsa::Supertype, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Hash,
+    salsa::Supertype,
+    serde_derive::Serialize,
+    serde_derive::Deserialize,
+)]
 pub enum HirFileId {
     FileId(EditionedFileId),
     MacroFile(MacroCallId),

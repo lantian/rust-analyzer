@@ -41,7 +41,9 @@ pub struct Lit {
     pub suffix: Option<Symbol>,
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Copy, Clone, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 #[repr(u8)]
 // The discriminants are important for `storage.rs` decoding.
 pub enum IdentIsRaw {
@@ -70,7 +72,9 @@ impl IdentIsRaw {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, Debug, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub enum LitKind {
     Byte,
     Char,
@@ -126,7 +130,9 @@ impl Leaf {
 }
 impl_from!(Literal, Punct, Ident for Leaf);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub struct Subtree {
     pub delimiter: Delimiter,
     /// Number of following token trees that belong to this subtree, excluding this subtree.
@@ -352,7 +358,9 @@ impl DelimSpan {
         DelimSpan { open, close }
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub struct Delimiter {
     pub open: Span,
     pub close: Span,
@@ -373,7 +381,9 @@ impl Delimiter {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 #[repr(u8)]
 // The discriminants are important for decoding for `storage.rs`.
 pub enum DelimiterKind {
@@ -485,7 +495,9 @@ pub fn token_to_literal(text: &str, span: Span) -> Literal {
     Literal::new(lit, span, kind, suffix)
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 pub struct Punct {
     pub char: char,
     pub spacing: Spacing,
@@ -497,7 +509,9 @@ pub struct Punct {
 /// guide pretty-printing, which is where the `JointHidden` value (which isn't
 /// part of `proc_macro::Spacing`) comes in useful.
 // The discriminants are important for decoding for `storage.rs`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, serde_derive::Serialize, serde_derive::Deserialize,
+)]
 #[repr(u8)]
 pub enum Spacing {
     /// The token cannot join with the following token to form a compound
