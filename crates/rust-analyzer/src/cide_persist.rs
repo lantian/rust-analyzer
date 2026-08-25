@@ -698,3 +698,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+/// Hand freed pages back to the kernel, after the sweeps that free them.
+///
+/// glibc's allocator almost never returns memory to the OS on its own: after a GC tick or
+/// the post-priming sweep frees hundreds of megabytes of memos, RSS stays at the peak and
+/// every process monitor reports the *high-water mark* as if it were the working set — the
+/// exact number the LRU caps exist to shrink. `malloc_trim(0)` walks the arenas and
+/// releases what is actually free; it costs milliseconds next to the GC it follows, and it
+/// runs only where the sweeps run, never on a hot path. Linux-only by construction —
+/// other platforms' allocators behave differently and cide only ships this fork on Linux.
+pub(crate) fn return_freed_pages() {
+    #[cfg(target_os = "linux")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}

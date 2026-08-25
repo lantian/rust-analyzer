@@ -393,6 +393,7 @@ impl GlobalState {
                         }
                         PrimeCachesProgress::End { cancelled } => {
                             self.analysis_host.trigger_garbage_collection();
+                            crate::cide_persist::return_freed_pages();
                             self.prime_caches_queue.op_completed(());
                             if cancelled {
                                 self.prime_caches_queue
@@ -610,6 +611,7 @@ impl GlobalState {
             {
                 let gc_start = Instant::now();
                 self.analysis_host.trigger_garbage_collection();
+                crate::cide_persist::return_freed_pages();
                 self.last_gc_revision = self.analysis_host.raw_database().nonce_and_revision().1;
                 gc_elapsed = Some(gc_start.elapsed());
             }
@@ -678,9 +680,10 @@ impl GlobalState {
 
         self.task_pool.handle.spawn_with_sender(ThreadIntent::Worker, {
             let analysis = AssertUnwindSafe(self.snapshot().analysis);
+            let prime_symbols = self.config.cide_prime_symbols();
             move |sender| {
                 sender.send(Task::PrimeCaches(PrimeCachesProgress::Begin)).unwrap();
-                let res = analysis.parallel_prime_caches(&scope, num_worker_threads, |progress| {
+                let res = analysis.parallel_prime_caches(&scope, num_worker_threads, prime_symbols, |progress| {
                     let report = PrimeCachesProgress::Report(progress);
                     sender.send(Task::PrimeCaches(report)).unwrap();
                 });

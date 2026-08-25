@@ -339,13 +339,14 @@ impl Analysis {
         &self,
         scope: &[Crate],
         num_worker_threads: usize,
+        prime_symbols: bool,
         cb: F,
     ) -> Cancellable<()>
     where
         F: Fn(ParallelPrimeCachesProgress) + Sync + std::panic::UnwindSafe,
     {
         self.with_db(move |db| {
-            prime_caches::parallel_prime_caches(db, scope, num_worker_threads, &cb)
+            prime_caches::parallel_prime_caches(db, scope, num_worker_threads, prime_symbols, &cb)
         })
     }
 

@@ -1157,6 +1157,11 @@ pub struct Config {
     /// every rebase would then re-fight. `None` (the stock client case) disables the disk
     /// index entirely.
     cide_disk_index_dir: Option<AbsPathBuf>,
+    /// cide: whether cache priming builds the per-module symbol index. Defaults on — a
+    /// stock client uses `workspace/symbol` — and cide sends `false`, because it routes
+    /// symbol navigation through its own tree-sitter outline and never sends the request:
+    /// the index would be unbounded residency for a query that never arrives.
+    cide_prime_symbols: Option<bool>,
 
     /// cide: runtime overrides for the four persisted-query LRU caps, from
     /// `initializationOptions`' `cide.diskIndex.lru.*`. Out-of-band for the same reasons as
@@ -1182,6 +1187,7 @@ impl fmt::Debug for Config {
             .field("validation_errors", &self.validation_errors)
             .field("detached_files", &self.detached_files)
             .field("cide_disk_index_dir", &self.cide_disk_index_dir)
+            .field("cide_prime_symbols", &self.cide_prime_symbols)
             .field("cide_lru", &self.cide_lru)
             .finish()
     }
@@ -1276,6 +1282,15 @@ impl Config {
                 .map(|path| {
                     AbsPathBuf::try_from(path).unwrap_or_else(|path| config.root_path.join(path))
                 });
+
+                // cide: the symbol-priming gate, same out-of-band road — the underscore name
+                // maps to `/cide/primeCaches/symbols`.
+                config.cide_prime_symbols = get_field_json::<bool>(
+                    &mut json,
+                    &mut Vec::new(),
+                    "cide_primeCaches_symbols",
+                    None,
+                );
 
                 // cide: the four LRU-cap overrides, same out-of-band road — the underscore
                 // names map to `/cide/diskIndex/lru/<key>`. Each key stands alone so cide
@@ -1857,6 +1872,7 @@ impl Config {
             validation_errors: Default::default(),
             ratoml_file: Default::default(),
             cide_disk_index_dir: None,
+            cide_prime_symbols: None,
             cide_lru: hir_def::LruCapacities::default(),
         }
     }
@@ -2042,6 +2058,11 @@ impl Config {
     /// cide: the disk-index directory, or `None` for "no disk index" — the stock-client case.
     pub fn cide_disk_index_dir(&self) -> Option<&AbsPathBuf> {
         self.cide_disk_index_dir.as_ref()
+    }
+
+    /// See the field: absent means `true`, the stock behaviour.
+    pub fn cide_prime_symbols(&self) -> bool {
+        self.cide_prime_symbols.unwrap_or(true)
     }
 
     pub fn cide_lru(&self) -> hir_def::LruCapacities {
@@ -4422,6 +4443,25 @@ mod tests {
     // match what cide's `cide_lsp::config::rust_analyzer_options` produces. A subset must
     // work (each key stands alone) and an absent block must leave the compiled defaults
     // (an all-`None` `LruCapacities`).
+    #[test]
+    fn cide_prime_symbols_read_from_client_config() {
+        let mut config =
+            Config::new(AbsPathBuf::assert(project_root()), Default::default(), vec![], None);
+        let mut change = ConfigChange::default();
+        change.change_client_config(serde_json::json!({
+            "cide": { "primeCaches": { "symbols": false } }
+        }));
+        (config, _, _) = config.apply_change(change);
+        assert!(!config.cide_prime_symbols());
+
+        let mut config =
+            Config::new(AbsPathBuf::assert(project_root()), Default::default(), vec![], None);
+        let mut change = ConfigChange::default();
+        change.change_client_config(serde_json::json!({ "procMacro": {} }));
+        (config, _, _) = config.apply_change(change);
+        assert!(config.cide_prime_symbols(), "absent means the stock behaviour");
+    }
+
     #[test]
     fn cide_lru_caps_read_from_client_config() {
         let mut config =

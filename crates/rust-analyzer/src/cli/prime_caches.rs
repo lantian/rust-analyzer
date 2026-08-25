@@ -56,7 +56,7 @@ impl flags::PrimeCaches {
 
         let threads = self.num_threads.unwrap_or_else(num_cpus::get_physical);
         let all = ide_db::base_db::all_crates(&db);
-        ide_db::prime_caches::parallel_prime_caches(&db, &all, threads, &|_| ());
+        ide_db::prime_caches::parallel_prime_caches(&db, &all, threads, true, &|_| ());
 
         let elapsed = stop_watch.elapsed();
         eprintln!(

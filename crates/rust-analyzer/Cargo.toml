@@ -20,6 +20,7 @@ name = "rust-analyzer"
 path = "src/bin/main.rs"
 
 [dependencies]
+libc.workspace = true
 anyhow.workspace = true
 base64 = "0.22"
 crossbeam-channel.workspace = true

@@ -32,6 +32,13 @@ pub fn parallel_prime_caches(
     db: &RootDatabase,
     scope: &[Crate],
     num_worker_threads: usize,
+    // cide: whether the per-module symbol index is built at all. The index serves
+    // `workspace/symbol` and nothing else; a client that never sends it (cide routes
+    // symbol navigation through its own tree-sitter outline) pays the index's full
+    // unbounded residency — on a 500-crate workspace, a solid slice of the multi-GB
+    // steady state — for a query that never arrives. `false` skips the enqueue, so the
+    // totals stay honest and the progress fraction never waits on work nobody scheduled.
+    prime_symbols: bool,
     cb: &(dyn Fn(ParallelPrimeCachesProgress) + Sync),
 ) {
     if scope.is_empty() {
@@ -303,7 +310,7 @@ pub fn parallel_prime_caches(
                 if origin.is_lang() {
                     crate_import_maps_total += 1;
                     import_map_work_sender.send(crate_id).ok();
-                } else if origin.is_local() {
+                } else if prime_symbols && origin.is_local() {
                     // Compute the symbol search index.
                     // This primes the cache for `ide_db::symbol_index::world_symbols()`.
                     //

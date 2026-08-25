@@ -2393,6 +2393,7 @@ dependencies = [
  "indexmap",
  "intern",
  "itertools 0.15.0",
+ "libc",
  "load-cargo",
  "lsp-server 0.7.9",
  "memchr",
