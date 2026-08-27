@@ -34,6 +34,15 @@ rebase invalidates every user's snapshot exactly once, which is correct and need
   merges never conflict here. The disk index lifecycle: snapshot save/restore, validity
   (FORMAT_VERSION + build stamp + workspace key), the VFS pre-seed, the redb memo store
   (`RedbMemoStore`) with its expiry/compaction sweep, `install_memo_store`'s epoch guard.
+- **`rust-toolchain.toml`** — entirely ours; upstream ships none. It pins the compiler this
+  fork is built with, because `[workspace.package] rust-version` states 1.95 and the code
+  does not honour it (upstream's token-tree storage rewrite uses `std::assert_matches` and
+  `hint::cold_path`). Without this file a build takes rustup's default, which is a different
+  compiler on cide's release runners than on any developer machine — the failure is
+  CI-only, arrives 36 crates at a time, and looks nothing like a missing file. An upstream
+  merge will not conflict with it and a fresh clone of upstream will not have it: check it is
+  still here after any rebase, and raise the channel rather than deleting it when upstream
+  needs something newer.
 - **`Cargo.toml`** — the `[patch.crates-io]` salsa line, salsa's `persistence` feature,
   `serde` features on text-size/smallvec/thin-vec/either/bitflags/semver, `redb` and
   `rmp-serde` workspace deps. A merge dropping any of these fails loudly at build; the trap
