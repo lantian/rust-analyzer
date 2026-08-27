@@ -1,0 +1,21 @@
+# cide: the toolchain this fork is built with, stated because nothing else here states it.
+#
+# `[workspace.package] rust-version` says 1.95 and that is not true of the code: upstream's
+# own "Optimize the heck out of the storage of token trees" put `std::assert_matches` and
+# `hint::cold_path` into crates/tt, both unstable in 1.95. Upstream can live with the gap —
+# rust-analyzer is built in-tree with the Rust repository's own compiler — but cide builds
+# this fork as a release sidecar on whatever machine is packaging, and there the gap is a
+# build that fails 36 crates at a time with "rustc 1.xx is not supported by the following
+# packages".
+#
+# It surfaced as a CI-only failure, which is the shape worth remembering: a developer machine
+# has some recent stable as its rustup default and the fork builds, while cide's release
+# workflow runs `rustup default` with cide's own pin (1.92.0) before packaging — so the same
+# commit built here and failed there, with nothing but the default toolchain different.
+#
+# A full version rather than "1.97": this is the one verified to build the fork, and a
+# sidecar shipped in a release is worth pinning to the compiler it was tested with. Moving it
+# is the same operation as moving any other pin — build, exercise the package, then push a
+# new cide-* tag and move packaging/rust-analyzer.lock in cide to match.
+[toolchain]
+channel = "1.97.1"
